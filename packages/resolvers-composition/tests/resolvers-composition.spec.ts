@@ -335,6 +335,34 @@ describe('Resolvers composition', () => {
     expect(await composedResolvers.Mutation.baz()).toBe(4);
   });
 
+  it('should compose all fields in brace lists with spaces after commas - Mutation.{foo, bar, baz, quux}', async () => {
+    const resolvers = {
+      Mutation: {
+        foo: async () => 0,
+        bar: async () => 1,
+        baz: async () => 2,
+        quux: async () => 3,
+        other: async () => 4,
+      },
+    };
+    const resolversComposition = {
+      'Mutation.{foo, bar, baz, quux}': [
+        (next: any) =>
+          async (...args: any) => {
+            const result = await next(...args);
+            return result + 1;
+          },
+      ],
+    };
+    const composedResolvers = composeResolvers(resolvers, resolversComposition);
+
+    expect(await composedResolvers.Mutation.foo()).toBe(1);
+    expect(await composedResolvers.Mutation.bar()).toBe(2);
+    expect(await composedResolvers.Mutation.baz()).toBe(3);
+    expect(await composedResolvers.Mutation.quux()).toBe(4);
+    expect(await composedResolvers.Mutation.other()).toBe(4);
+  });
+
   it('should support glob pattern for fields - Query.!{foo, bar}', async () => {
     const resolvers = {
       Query: {
