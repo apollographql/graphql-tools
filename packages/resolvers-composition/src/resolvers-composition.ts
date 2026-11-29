@@ -43,7 +43,7 @@ function resolveRelevantMappings<Resolvers extends Record<string, any> = Record<
   if (fixedFieldGlob.includes('{') && !fixedFieldGlob.includes(',')) {
     fixedFieldGlob = fieldNameOrGlob.replace('{', '').replace('}', '');
   }
-  fixedFieldGlob = fixedFieldGlob.replace(', ', ',').trim();
+  fixedFieldGlob = fixedFieldGlob.replaceAll(', ', ',').trim();
 
   const isFieldMatch = micromatch.matcher(fixedFieldGlob);
 
