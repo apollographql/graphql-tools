@@ -1,4 +1,5 @@
 import {
+  buildSchema,
   DocumentNode,
   GraphQLID,
   GraphQLList,
@@ -712,5 +713,103 @@ describe('Execute: defer directive (incremental spec v0.2)', () => {
         hasNext: false,
       },
     ]);
+  });
+
+  it('does not split deferred fragments in repeated list items when nested fields are async', async () => {
+    const listSchema = buildSchema(`
+      directive @defer(if: Boolean = true, label: String) on FRAGMENT_SPREAD | INLINE_FRAGMENT
+      type Query { parents: [Parent!]! }
+      type Parent { items: [Item!]! }
+      type Item { id: ID!, detail: Detail!, summary: Detail!, image: Detail! }
+      type Detail { text: String! }
+    `);
+    const parents = ['a', 'b'].map(parent => ({
+      items: ['1', '2', '3'].map(item => {
+        const id = parent + item;
+        return {
+          id,
+          detail: () => Promise.resolve({ text: id }),
+          summary: () => Promise.resolve({ text: id }),
+          image: () => Promise.resolve({ text: id }),
+        };
+      }),
+    }));
+    const result = await execute({
+      schema: listSchema,
+      document: parse(`{
+        parents {
+          items {
+            id
+            ... @defer(label: "Detail") { detail { text } }
+            ... @defer(label: "Summary") { summary { text } }
+            ... @defer(label: "Image") { image { text } }
+          }
+        }
+      }`),
+      rootValue: { parents },
+      incrementalSpec: 'v0.2',
+    });
+
+    expect('initialResult' in result).toBe(true);
+    if (!('initialResult' in result)) {
+      return;
+    }
+
+    const payloads: Array<
+      InitialIncrementalExecutionResult | SubsequentIncrementalExecutionResult
+    > = [result.initialResult];
+    for await (const part of result.subsequentResults) {
+      payloads.push(part);
+    }
+
+    const pending = payloads.flatMap(payload => [...(payload.pending ?? [])]);
+    const incremental = payloads.flatMap(payload => [...(payload.incremental ?? [])]);
+
+    expect(pending).toHaveLength(18);
+    expect(incremental).toHaveLength(18);
+    expect(pending.filter(entry => entry.path.length > 4)).toEqual([]);
+    for (const entry of pending) {
+      expect(entry.path).toEqual(['parents', expect.any(Number), 'items', expect.any(Number)]);
+    }
+    expect(pending.filter(entry => entry.label === 'Detail')).toHaveLength(6);
+    expect(pending.filter(entry => entry.label === 'Summary')).toHaveLength(6);
+    expect(pending.filter(entry => entry.label === 'Image')).toHaveLength(6);
+
+    for (const patch of incremental) {
+      expect(patch).toHaveProperty('data');
+      const data = (patch as { data?: Record<string, { text: string }> }).data;
+      expect(data).toBeDefined();
+      const keys = Object.keys(data ?? {});
+      expect(keys).toHaveLength(1);
+      const field = keys[0];
+      expect(['detail', 'summary', 'image']).toContain(field);
+      expect(data?.[field]).toEqual({
+        text: expect.stringMatching(/^[ab][123]$/),
+      });
+    }
+
+    const executionResult: { data?: unknown } = {
+      data: result.initialResult.data,
+    };
+    mergeIncrementalResult({
+      incrementalResult: { pending: result.initialResult.pending },
+      executionResult,
+    });
+    for (const payload of payloads.slice(1)) {
+      mergeIncrementalResult({ incrementalResult: payload, executionResult });
+    }
+    expect(executionResult.data).toEqual({
+      parents: ['a', 'b'].map(parent => ({
+        items: ['1', '2', '3'].map(item => {
+          const id = parent + item;
+          return {
+            id,
+            detail: { text: id },
+            summary: { text: id },
+            image: { text: id },
+          };
+        }),
+      })),
+    });
   });
 });

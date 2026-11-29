@@ -93,7 +93,7 @@ export function collectIncrementalSubfields<TVariables = any>(
   returnType: GraphQLObjectType,
   fieldNodes: ReadonlyArray<FieldNode>,
   parentDeferUsage?: DeferUsage,
-  deferUsageByFieldNode?: WeakMap<FieldNode, DeferUsage | undefined>,
+  fieldDetailsList?: FieldDetailsList,
 ): {
   groupedFieldSet: GroupedFieldSet;
   newDeferUsages: ReadonlyArray<DeferUsage>;
@@ -107,11 +107,14 @@ export function collectIncrementalSubfields<TVariables = any>(
     runtimeType: returnType,
     visitedFragmentNames: new Map(),
   };
-  for (const node of fieldNodes) {
+  const count = fieldNodes.length;
+  for (let i = 0; i < count; i++) {
+    const node = fieldNodes[i];
     if (node.selectionSet) {
-      const deferUsage = deferUsageByFieldNode?.has(node)
-        ? deferUsageByFieldNode.get(node)
-        : parentDeferUsage;
+      // Prefer this occurrence's collected FieldDetails. Repeated list items
+      // share the same AST FieldNode, so a FieldNode-keyed map is overwritten
+      // across items and nested async fields complete under the wrong usage.
+      const deferUsage = fieldDetailsList ? fieldDetailsList[i]?.deferUsage : parentDeferUsage;
       collectFieldsImpl(context, node.selectionSet, groupedFieldSet, newDeferUsages, deferUsage);
     }
   }
@@ -268,17 +271,14 @@ function getFilteredDeferUsageSet(fieldDetailsList: FieldDetailsList): ReadonlyS
 
 export function groupedFieldSetToFieldMap(
   groupedFieldSet: GroupedFieldSet,
-  deferUsageByFieldNode?: WeakMap<FieldNode, DeferUsage | undefined>,
+  fieldDetailsByFieldNodes?: WeakMap<ReadonlyArray<FieldNode>, FieldDetailsList>,
 ): Map<string, Array<FieldNode>> {
   const fields = new Map<string, Array<FieldNode>>();
   for (const [responseKey, fieldDetailsList] of groupedFieldSet) {
-    fields.set(
-      responseKey,
-      fieldDetailsList.map(details => {
-        deferUsageByFieldNode?.set(details.node, details.deferUsage);
-        return details.node;
-      }),
-    );
+    const fieldNodes = fieldDetailsList.map(details => details.node);
+    // Key by the per-occurrence fieldNodes array, not the shared AST node.
+    fieldDetailsByFieldNodes?.set(fieldNodes, fieldDetailsList);
+    fields.set(responseKey, fieldNodes);
   }
   return fields;
 }
