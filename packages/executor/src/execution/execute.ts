@@ -93,7 +93,6 @@ import {
   rootDeferUsage,
   type DeferUsage,
   type DeferUsageSet,
-  type FieldDetailsList,
   type GroupedFieldSet,
 } from './incrementalCollect.js';
 import { invariant } from './invariant.js';
