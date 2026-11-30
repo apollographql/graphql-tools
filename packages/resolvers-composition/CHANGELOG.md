@@ -1,5 +1,11 @@
 # @graphql-tools/resolvers-composition
 
+## 8.0.11
+
+### Patch Changes
+
+- [#8714](https://github.com/ardatan/graphql-tools/pull/8714) [`e17a559`](https://github.com/ardatan/graphql-tools/commit/e17a55908745e000c44f3a0278ead381b0d633ab) Thanks [@ardatan](https://github.com/ardatan)! - Fix brace-list path patterns with spaces after commas (for example `Mutation.{foo, bar, baz, quux}`) so every listed field is composed, not only the first two.
+
 ## 8.0.10
 
 ### Patch Changes
