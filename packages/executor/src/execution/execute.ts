@@ -7242,7 +7242,7 @@ function tryExecutePlannedSyncObjectFieldsFast(
         recordedGetterError = true;
         continue;
       }
-      property.then(undefined, () => undefined);
+      (property as PromiseLike<unknown>).then(undefined, () => undefined);
       return thinObjectMiss(results, true, pendingLeaves);
     }
 
@@ -7811,7 +7811,7 @@ function executePlannedSyncObjectFieldsFrom(
         recordedGetterError = true;
         continue;
       }
-      property.then(undefined, () => undefined);
+      (property as PromiseLike<unknown>).then(undefined, () => undefined);
       return thinObjectMiss(results, recordedGetterError, pendingLeaves);
     }
     if (fieldPlan.kind === 'leaf' && fieldPlan.leafType != null) {
