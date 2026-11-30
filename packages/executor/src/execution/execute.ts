@@ -93,6 +93,7 @@ import {
   rootDeferUsage,
   type DeferUsage,
   type DeferUsageSet,
+  type FieldDetailsList,
   type GroupedFieldSet,
 } from './incrementalCollect.js';
 import { invariant } from './invariant.js';
@@ -1270,7 +1271,7 @@ function executeOperation<TData = any, TVariables = any, TContext = any>(
     buildExecutionPlan(groupedFieldSet);
   const plannedRootFields = groupedFieldSetToFieldMap(
     initialFields,
-    exeContext.deferUsageByFieldNode,
+    exeContext.fieldDetailsByFieldNodes,
   );
 
   if (operation.operation === 'mutation') {
@@ -1325,7 +1326,7 @@ function executeDeferredGroups(
     );
   }
   for (const [deferUsageSet, groupedFieldSet] of groups) {
-    const fields = groupedFieldSetToFieldMap(groupedFieldSet, exeContext.deferUsageByFieldNode);
+    const fields = groupedFieldSetToFieldMap(groupedFieldSet, exeContext.fieldDetailsByFieldNodes);
     const fieldUsageStore = (exeContext.deferUsagesForFieldNodes ??= new WeakMap());
     for (const fieldNodes of fields.values()) {
       fieldUsageStore.set(fieldNodes, deferUsageSet);
@@ -1408,7 +1409,7 @@ function mergeDeferredObjects(
 
 function ensureIncrementalCollectState(exeContext: ExecutionContext): void {
   exeContext.nulledPaths ??= [];
-  exeContext.deferUsageByFieldNode ??= new WeakMap();
+  exeContext.fieldDetailsByFieldNodes ??= new WeakMap();
 }
 
 function deferUsageDepth(usage: DeferUsage | undefined): number {
@@ -8059,6 +8060,7 @@ function collectAndExecuteSubfields(
 
   const parentDeferUsage =
     asyncPayloadRecord?.type === 'defer' ? asyncPayloadRecord.deferUsage : undefined;
+  const fieldDetailsList = exeContext.fieldDetailsByFieldNodes?.get(fieldNodes);
   const subfieldCache = (exeContext.incrementalSubfieldCache ??= new WeakMap());
   let collectedByType = subfieldCache.get(fieldNodes);
   if (collectedByType == null) {
@@ -8074,7 +8076,7 @@ function collectAndExecuteSubfields(
       returnType,
       fieldNodes,
       parentDeferUsage,
-      exeContext.deferUsageByFieldNode,
+      fieldDetailsList,
     );
     collectedByType.set(returnType, collected);
   }
@@ -8088,10 +8090,11 @@ function collectAndExecuteSubfields(
   } else if (parentDeferUsage) {
     parentDeferUsages.add(parentDeferUsage);
   } else if (asyncPayloadRecord?.type === 'stream') {
-    for (const node of fieldNodes) {
-      const usage = exeContext.deferUsageByFieldNode?.get(node);
-      if (usage) {
-        parentDeferUsages.add(usage);
+    if (fieldDetailsList) {
+      for (const details of fieldDetailsList) {
+        if (details.deferUsage) {
+          parentDeferUsages.add(details.deferUsage);
+        }
       }
     }
   }
@@ -8105,7 +8108,7 @@ function collectAndExecuteSubfields(
     returnType,
     result,
     path,
-    groupedFieldSetToFieldMap(initialFields, exeContext.deferUsageByFieldNode),
+    groupedFieldSetToFieldMap(initialFields, exeContext.fieldDetailsByFieldNodes),
     asyncPayloadRecord,
   );
 

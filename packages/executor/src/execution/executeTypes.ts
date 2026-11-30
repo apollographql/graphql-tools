@@ -24,8 +24,8 @@ import type {
 } from './incremental.js';
 import {
   collectIncrementalSubfields,
-  type DeferUsage,
   type DeferUsageSet,
+  type FieldDetailsList,
 } from './incrementalCollect.js';
 import type { ExecutionPlan, InternalExecutionPlan } from './planTypes.js';
 
@@ -71,10 +71,11 @@ export interface ExecutionContext<TVariables = any, TContext = any> {
    */
   nulledPaths?: Array<ReadonlyArray<string | number>>;
   /**
-   * Per-execution FieldNode → DeferUsage. Document AST nodes are reused
-   * across requests, so this must not live at module scope.
+   * Per-occurrence FieldDetails for each fieldNodes array produced by
+   * groupedFieldSetToFieldMap. Repeated list items share AST FieldNode
+   * objects, so defer usage must not be keyed by FieldNode identity.
    */
-  deferUsageByFieldNode?: WeakMap<FieldNode, DeferUsage | undefined>;
+  fieldDetailsByFieldNodes?: WeakMap<ReadonlyArray<FieldNode>, FieldDetailsList>;
   /**
    * Field-node arrays from a planned group → that group's DeferUsageSet.
    * List items share the same array identity, so overlapping sibling
