@@ -1,5 +1,11 @@
 # @graphql-tools/executor
 
+## 4.1.10
+
+### Patch Changes
+
+- [#8717](https://github.com/ardatan/graphql-tools/pull/8717) [`c807995`](https://github.com/ardatan/graphql-tools/commit/c80799523e49dcc2e95b3ed637bdf371e57d6a38) Thanks [@ardatan](https://github.com/ardatan)! - Keep deferred fragments on repeated list items as one pending ID per item when nested fields resolve asynchronously. Shared AST field nodes no longer overwrite defer usage across items.
+
 ## 4.1.9
 
 ### Patch Changes
