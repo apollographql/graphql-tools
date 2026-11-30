@@ -134,6 +134,13 @@ function observeFieldLocalPromise(promise: PromiseLike<unknown>): void {
     () => undefined,
   );
 }
+
+/** Observe a derived pendingFieldWork promise so sibling NonNull throws that
+ * skip finishThinObjectPartial's Promise.all join cannot leave it unhandled. */
+function observePendingFieldWork(promise: Promise<void>): Promise<void> {
+  observeFieldLocalPromise(promise);
+  return promise;
+}
 /** Drop cached plans for a document (schema mutation / tests / benches). */
 export {
   clearExecutionPlanCache,
@@ -878,12 +885,26 @@ export function buildExecutionContext<TData = any, TVariables = any, TContext = 
     schemaCoordinateInErrors = resolved.schemaCoordinateInErrors;
     hideSuggestions = resolved.hideSuggestions;
     incrementalSpec = resolved.incrementalSpec ?? 'v0.1';
-    trustedPlan =
-      knownPlan === undefined
-        ? resolved.knownPlan
-        : knownPlan === null
-          ? undefined
-          : asInternalExecutionPlan(knownPlan);
+    if (knownPlan === undefined) {
+      trustedPlan = resolved.knownPlan;
+    } else if (knownPlan === null) {
+      // Classic-mode sentinel: never compile/cache a plan for this context.
+      trustedPlan = undefined;
+    } else {
+      // Explicit override: only trust when schema/document/operation match the
+      // resolved request (mismatched overrides would run foreign coercers /
+      // root executions against the wrong schema identity).
+      const override = asInternalExecutionPlan(knownPlan);
+      const operationMatches =
+        resolved.operationName == null ||
+        override.operationName == null ||
+        resolved.operationName === override.operationName ||
+        override.operation.name?.value === resolved.operationName;
+      trustedPlan =
+        override.schema === schema && override.document === document && operationMatches
+          ? override
+          : resolved.knownPlan;
+    }
   }
 
   const plan = trustedPlan;
@@ -1682,6 +1703,9 @@ function executeFields(
           try {
             property = (sourceValue as Record<string, unknown>)[fieldPlan.fieldDef.name];
           } catch (rawError) {
+            // Abort wins over the getter throw when the getter aborted first
+            // (classic propagates the abort reason; no later field/runner check).
+            exeContext.signal?.throwIfAborted();
             const error = locatedError(
               coerceError(rawError),
               fieldNodes,
@@ -2426,7 +2450,34 @@ function executePlannedSyncObjectFieldsPlain(
         results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
         continue;
       }
-      if (property != null && typeof property === 'object' && isPromise(property)) {
+      // Method-returned Error: classic completeValue throws before serialize.
+      if (property instanceof Error) {
+        const error = locatedError(
+          property,
+          fieldNodes,
+          pathToArray(fieldPath),
+          exeContext.schemaCoordinateInErrors &&
+            schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
+        );
+        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+        continue;
+      }
+      let methodIsPromise = false;
+      try {
+        methodIsPromise = property != null && typeof property === 'object' && isPromise(property);
+      } catch (rawError) {
+        // Throwing `then` getter: keep the error at this leaf (not the parent).
+        const error = locatedError(
+          coerceError(rawError),
+          fieldNodes,
+          pathToArray(fieldPath),
+          exeContext.schemaCoordinateInErrors &&
+            schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
+        );
+        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+        continue;
+      }
+      if (methodIsPromise) {
         pendingLeaves = registerThinPendingLeaf(
           results,
           pendingLeaves,
@@ -2456,7 +2507,26 @@ function executePlannedSyncObjectFieldsPlain(
       continue;
     }
     // Avoid isPromise on plain data (nested bench); only gate real thenables.
-    if (property != null && typeof property === 'object' && isPromise(property)) {
+    // Classify inside the leaf boundary so a throwing `then` getter does not
+    // null a nullable parent (classic completeValue localizes to this field).
+    let propertyIsPromise = false;
+    if (property != null && typeof property === 'object') {
+      try {
+        propertyIsPromise = isPromise(property);
+      } catch (rawError) {
+        const fieldPath = addPath(path, responseName, parentType.name);
+        const error = locatedError(
+          coerceError(rawError),
+          fieldNodes,
+          pathToArray(fieldPath),
+          exeContext.schemaCoordinateInErrors &&
+            schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
+        );
+        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+        continue;
+      }
+    }
+    if (propertyIsPromise) {
       if (fieldPlan.kind === 'leaf' && fieldPlan.leafType != null) {
         // C2: serialize through pendingLeaves (raw thenable must not land in data).
         pendingLeaves = registerThinPendingLeaf(
@@ -2565,28 +2635,30 @@ function executePlannedSyncObjectFieldsPlain(
               ...parentPartial,
               pendingFieldWork: [
                 ...(parentPartial.pendingFieldWork ?? []),
-                completed.then(
-                  value => {
-                    results[responseName] = value;
-                  },
-                  (bubbled: unknown) => {
-                    exeContext.signal?.throwIfAborted();
-                    if (fieldPlan.nonNull) {
-                      throw bubbled;
-                    }
-                    const error = locatedError(
-                      coerceError(bubbled),
-                      fieldNodes,
-                      pathToArray(childPath),
-                      exeContext.schemaCoordinateInErrors &&
-                        schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
-                    );
-                    results[responseName] = handleFieldError(
-                      error,
-                      fieldPlan.returnType,
-                      exeContext.errors,
-                    );
-                  },
+                observePendingFieldWork(
+                  completed.then(
+                    value => {
+                      results[responseName] = value;
+                    },
+                    (bubbled: unknown) => {
+                      exeContext.signal?.throwIfAborted();
+                      if (fieldPlan.nonNull) {
+                        throw bubbled;
+                      }
+                      const error = locatedError(
+                        coerceError(bubbled),
+                        fieldNodes,
+                        pathToArray(childPath),
+                        exeContext.schemaCoordinateInErrors &&
+                          schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
+                      );
+                      results[responseName] = handleFieldError(
+                        error,
+                        fieldPlan.returnType,
+                        exeContext.errors,
+                      );
+                    },
+                  ),
                 ),
               ],
             };
@@ -2689,29 +2761,31 @@ function executePlannedSyncObjectFieldsPlain(
             ...parentPartial,
             pendingFieldWork: [
               ...(parentPartial.pendingFieldWork ?? []),
-              finished.then(
-                value => {
-                  results[responseName] = value;
-                },
-                (bubbled: unknown) => {
-                  // Same nested-field boundary as sync throws (nullable profile).
-                  exeContext.signal?.throwIfAborted();
-                  if (fieldPlan.nonNull) {
-                    throw bubbled;
-                  }
-                  const error = locatedError(
-                    coerceError(bubbled),
-                    fieldNodes,
-                    pathToArray(childPath),
-                    exeContext.schemaCoordinateInErrors &&
-                      schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
-                  );
-                  results[responseName] = handleFieldError(
-                    error,
-                    fieldPlan.returnType,
-                    exeContext.errors,
-                  );
-                },
+              observePendingFieldWork(
+                finished.then(
+                  value => {
+                    results[responseName] = value;
+                  },
+                  (bubbled: unknown) => {
+                    // Same nested-field boundary as sync throws (nullable profile).
+                    exeContext.signal?.throwIfAborted();
+                    if (fieldPlan.nonNull) {
+                      throw bubbled;
+                    }
+                    const error = locatedError(
+                      coerceError(bubbled),
+                      fieldNodes,
+                      pathToArray(childPath),
+                      exeContext.schemaCoordinateInErrors &&
+                        schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
+                    );
+                    results[responseName] = handleFieldError(
+                      error,
+                      fieldPlan.returnType,
+                      exeContext.errors,
+                    );
+                  },
+                ),
               ),
             ],
           };
@@ -3961,6 +4035,9 @@ function executePlannedLeafListField(
             resolveInfo: GraphQLResolveInfo,
           ) => unknown
         ).call(source, methodArgs, exeContext.contextValue, info);
+        if (result instanceof Error) {
+          throw result;
+        }
       } else if (property instanceof Error) {
         throw property;
       } else if (property == null) {
@@ -3997,7 +4074,8 @@ function executePlannedLeafListField(
             getRunner,
             writeField,
           ),
-        rawError => handleFieldError(locate(rawError), fieldPlan.returnType, errors),
+        rawError =>
+          handleThinObjectListResolverError(rawError, locate, fieldPlan.returnType, errors),
       );
     }
     return completePlannedLeafListValue(
@@ -4012,7 +4090,9 @@ function executePlannedLeafListField(
   } catch (rawError) {
     // Non-null list-item failures throw out of completion; handle against the
     // field's return type so nullable lists become null (same as executeField).
-    return handleFieldError(locate(rawError), fieldPlan.returnType, errors);
+    // Unwrap nonempty AggregateError so CRITICAL_ERROR constituents propagate
+    // (match executeField / thin object-list).
+    return handleThinObjectListResolverError(rawError, locate, fieldPlan.returnType, errors);
   }
 }
 /**
@@ -6595,7 +6675,36 @@ function executePlannedSyncObjectFieldsPreCR(
         n++;
         continue;
       }
-      if (property != null && typeof property === 'object' && isPromise(property)) {
+      if (property instanceof Error) {
+        const error = locatedError(
+          property,
+          fieldNodes,
+          pathToArray(fieldPath),
+          exeContext.schemaCoordinateInErrors &&
+            schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
+        );
+        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+        recordedGetterError = true;
+        n++;
+        continue;
+      }
+      let methodIsPromise = false;
+      try {
+        methodIsPromise = property != null && typeof property === 'object' && isPromise(property);
+      } catch (rawError) {
+        const error = locatedError(
+          coerceError(rawError),
+          fieldNodes,
+          pathToArray(fieldPath),
+          exeContext.schemaCoordinateInErrors &&
+            schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
+        );
+        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+        recordedGetterError = true;
+        n++;
+        continue;
+      }
+      if (methodIsPromise) {
         const pendingLeaves = registerThinPendingLeaf(
           results,
           undefined,
@@ -6626,7 +6735,26 @@ function executePlannedSyncObjectFieldsPreCR(
       n++;
       continue;
     }
-    if (property != null && typeof property === 'object' && isPromise(property)) {
+    let propertyIsPromise = false;
+    if (property != null && typeof property === 'object') {
+      try {
+        propertyIsPromise = isPromise(property);
+      } catch (rawError) {
+        const fieldPath = addPath(path, responseName, parentType.name);
+        const error = locatedError(
+          coerceError(rawError),
+          fieldNodes,
+          pathToArray(fieldPath),
+          exeContext.schemaCoordinateInErrors &&
+            schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
+        );
+        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+        recordedGetterError = true;
+        n++;
+        continue;
+      }
+    }
+    if (propertyIsPromise) {
       if (fieldPlan.kind === 'leaf' && fieldPlan.leafType != null) {
         const pendingLeaves = registerThinPendingLeaf(
           results,
@@ -6750,28 +6878,30 @@ function executePlannedSyncObjectFieldsPreCR(
             return {
               ...parentPartial,
               pendingFieldWork: [
-                completed.then(
-                  value => {
-                    parentPartial.results[responseName] = value;
-                  },
-                  (bubbled: unknown) => {
-                    exeContext.signal?.throwIfAborted();
-                    if (fieldPlan.nonNull) {
-                      throw bubbled;
-                    }
-                    const error = locatedError(
-                      coerceError(bubbled),
-                      fieldNodes,
-                      pathToArray(childPath),
-                      exeContext.schemaCoordinateInErrors &&
-                        schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
-                    );
-                    parentPartial.results[responseName] = handleFieldError(
-                      error,
-                      fieldPlan.returnType,
-                      exeContext.errors,
-                    );
-                  },
+                observePendingFieldWork(
+                  completed.then(
+                    value => {
+                      parentPartial.results[responseName] = value;
+                    },
+                    (bubbled: unknown) => {
+                      exeContext.signal?.throwIfAborted();
+                      if (fieldPlan.nonNull) {
+                        throw bubbled;
+                      }
+                      const error = locatedError(
+                        coerceError(bubbled),
+                        fieldNodes,
+                        pathToArray(childPath),
+                        exeContext.schemaCoordinateInErrors &&
+                          schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
+                      );
+                      parentPartial.results[responseName] = handleFieldError(
+                        error,
+                        fieldPlan.returnType,
+                        exeContext.errors,
+                      );
+                    },
+                  ),
                 ),
               ],
             };
@@ -6896,28 +7026,30 @@ function executePlannedSyncObjectFieldsPreCR(
           return {
             ...parentPartial,
             pendingFieldWork: [
-              finished.then(
-                value => {
-                  parentPartial.results[responseName] = value;
-                },
-                (bubbled: unknown) => {
-                  exeContext.signal?.throwIfAborted();
-                  if (fieldPlan.nonNull) {
-                    throw bubbled;
-                  }
-                  const error = locatedError(
-                    coerceError(bubbled),
-                    fieldNodes,
-                    pathToArray(childPath),
-                    exeContext.schemaCoordinateInErrors &&
-                      schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
-                  );
-                  parentPartial.results[responseName] = handleFieldError(
-                    error,
-                    fieldPlan.returnType,
-                    exeContext.errors,
-                  );
-                },
+              observePendingFieldWork(
+                finished.then(
+                  value => {
+                    parentPartial.results[responseName] = value;
+                  },
+                  (bubbled: unknown) => {
+                    exeContext.signal?.throwIfAborted();
+                    if (fieldPlan.nonNull) {
+                      throw bubbled;
+                    }
+                    const error = locatedError(
+                      coerceError(bubbled),
+                      fieldNodes,
+                      pathToArray(childPath),
+                      exeContext.schemaCoordinateInErrors &&
+                        schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
+                    );
+                    parentPartial.results[responseName] = handleFieldError(
+                      error,
+                      fieldPlan.returnType,
+                      exeContext.errors,
+                    );
+                  },
+                ),
               ),
             ],
           };
@@ -7072,7 +7204,25 @@ function tryExecutePlannedSyncObjectFieldsFast(
       }
       // Fall through to thenable / leaf serialize with the method result.
     }
-    if (property != null && typeof property === 'object' && isPromise(property)) {
+    let propertyIsPromise = false;
+    if (property != null && typeof property === 'object') {
+      try {
+        propertyIsPromise = isPromise(property);
+      } catch (rawError) {
+        const fieldPath = addPath(path, responseName, parentType.name);
+        const error = locatedError(
+          coerceError(rawError),
+          fieldNodes,
+          pathToArray(fieldPath),
+          exeContext.schemaCoordinateInErrors &&
+            schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
+        );
+        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+        recordedGetterError = true;
+        continue;
+      }
+    }
+    if (propertyIsPromise) {
       if (fieldPlan.kind === 'leaf' && fieldPlan.leafType != null) {
         pendingLeaves = registerThinPendingLeaf(
           results,
@@ -7186,28 +7336,30 @@ function tryExecutePlannedSyncObjectFieldsFast(
               ...parentPartial,
               pendingFieldWork: [
                 ...(parentPartial.pendingFieldWork ?? []),
-                completed.then(
-                  value => {
-                    results[responseName] = value;
-                  },
-                  (bubbled: unknown) => {
-                    exeContext.signal?.throwIfAborted();
-                    if (fieldPlan.nonNull) {
-                      throw bubbled;
-                    }
-                    const error = locatedError(
-                      coerceError(bubbled),
-                      fieldNodes,
-                      pathToArray(childPath),
-                      exeContext.schemaCoordinateInErrors &&
-                        schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
-                    );
-                    results[responseName] = handleFieldError(
-                      error,
-                      fieldPlan.returnType,
-                      exeContext.errors,
-                    );
-                  },
+                observePendingFieldWork(
+                  completed.then(
+                    value => {
+                      results[responseName] = value;
+                    },
+                    (bubbled: unknown) => {
+                      exeContext.signal?.throwIfAborted();
+                      if (fieldPlan.nonNull) {
+                        throw bubbled;
+                      }
+                      const error = locatedError(
+                        coerceError(bubbled),
+                        fieldNodes,
+                        pathToArray(childPath),
+                        exeContext.schemaCoordinateInErrors &&
+                          schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
+                      );
+                      results[responseName] = handleFieldError(
+                        error,
+                        fieldPlan.returnType,
+                        exeContext.errors,
+                      );
+                    },
+                  ),
                 ),
               ],
             };
@@ -7331,28 +7483,30 @@ function tryExecutePlannedSyncObjectFieldsFast(
           return {
             ...parentPartial,
             pendingFieldWork: [
-              finished.then(
-                value => {
-                  parentPartial.results[responseName] = value;
-                },
-                (bubbled: unknown) => {
-                  exeContext.signal?.throwIfAborted();
-                  if (fieldPlan.nonNull) {
-                    throw bubbled;
-                  }
-                  const error = locatedError(
-                    coerceError(bubbled),
-                    fieldNodes,
-                    pathToArray(childPath),
-                    exeContext.schemaCoordinateInErrors &&
-                      schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
-                  );
-                  parentPartial.results[responseName] = handleFieldError(
-                    error,
-                    fieldPlan.returnType,
-                    exeContext.errors,
-                  );
-                },
+              observePendingFieldWork(
+                finished.then(
+                  value => {
+                    parentPartial.results[responseName] = value;
+                  },
+                  (bubbled: unknown) => {
+                    exeContext.signal?.throwIfAborted();
+                    if (fieldPlan.nonNull) {
+                      throw bubbled;
+                    }
+                    const error = locatedError(
+                      coerceError(bubbled),
+                      fieldNodes,
+                      pathToArray(childPath),
+                      exeContext.schemaCoordinateInErrors &&
+                        schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
+                    );
+                    parentPartial.results[responseName] = handleFieldError(
+                      error,
+                      fieldPlan.returnType,
+                      exeContext.errors,
+                    );
+                  },
+                ),
               ),
             ],
           };
@@ -7626,7 +7780,19 @@ function executePlannedSyncObjectFieldsFrom(
       // Fall through to leaf/promise handling with the method result.
     }
     // Avoid isPromise on plain data (nested bench); only gate real thenables.
-    if (property != null && typeof property === 'object' && isPromise(property)) {
+    let propertyIsPromise = false;
+    if (property != null && typeof property === 'object') {
+      try {
+        propertyIsPromise = isPromise(property);
+      } catch (rawError) {
+        const fieldPath = addPath(path, responseName, parentType.name);
+        recordThinFieldError(responseName, rawError, fieldNodes, fieldPlan, fieldPath);
+        recordedGetterError = true;
+        exeContext.signal?.throwIfAborted();
+        continue;
+      }
+    }
+    if (propertyIsPromise) {
       if (fieldPlan.kind === 'leaf' && fieldPlan.leafType != null) {
         // Method/property already produced a thenable — serialize through
         // pendingLeaves so classic fallback does not re-invoke the method.
