@@ -57,7 +57,7 @@
     "tslib": "^2.4.0"
   },
   "devDependencies": {
-    "@types/lodash": "4.17.27",
+    "@types/lodash": "4.17.28",
     "@types/micromatch": "4.0.10"
   },
   "publishConfig": {

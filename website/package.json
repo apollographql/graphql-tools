@@ -20,15 +20,15 @@
   },
   "devDependencies": {
     "@theguild/tailwind-config": "0.6.4",
-    "@types/node": "26.6.6",
+    "@types/node": "26.6.11",
     "@types/react": "19.2.15",
     "estree-util-value-to-estree": "3.5.0",
     "pagefind": "^1.5.2",
-    "postcss": "^8.5.33",
+    "postcss": "^8.5.34",
     "postcss-import": "17.0.1",
     "postcss-lightningcss": "1.1.2",
     "tailwindcss": "3.4.19",
     "typescript": "7.0.2",
-    "wrangler": "4.166.0"
+    "wrangler": "4.169.0"
   }
 }
