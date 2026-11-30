@@ -3238,7 +3238,8 @@ describe('R41 classic parity (CR 6115318119)', () => {
     const document = parse('{ users { id } }');
     function makeRoot() {
       let thenReads = 0;
-      const obj: Record<string, unknown> = { toString: () => 'plain-id' };
+      // GraphQL String serialize uses valueOf (not toString) on objects.
+      const obj: Record<string, unknown> = { valueOf: () => 'plain-id' };
       Object.defineProperty(obj, 'then', {
         configurable: true,
         enumerable: false,
@@ -3264,6 +3265,8 @@ describe('R41 classic parity (CR 6115318119)', () => {
     const p = makeRoot();
     const planned = singular(await executePlanned({ schema, document, rootValue: p }));
     expect(planned).toEqual(classic);
+    expect(planned.data).toEqual({ users: [{ id: 'plain-id' }] });
+    expect(planned.errors).toBeUndefined();
     expect(c.getThenReads()).toBe(1);
     expect(p.getThenReads()).toBe(1);
   });
@@ -3392,3 +3395,194 @@ describe('R41 classic parity (CR 6115318119)', () => {
     expect(p.getReads()).toBe(1);
   });
 });
+
+describe('R42 classic parity (CR 6115823457)', () => {
+  it('4741927049 instanceof Error throw stays at id leaf', async () => {
+    const User = new GraphQLObjectType({
+      name: 'User',
+      fields: {
+        id: { type: GraphQLString },
+        label: { type: GraphQLString },
+      },
+    });
+    const schema = new GraphQLSchema({
+      query: new GraphQLObjectType({
+        name: 'Query',
+        fields: { user: { type: User } },
+      }),
+    });
+    const document = parse('{ user { id label } }');
+    function makeRoot() {
+      const proxy = new Proxy(
+        {},
+        {
+          get(_t, prop) {
+            if (prop === 'then') return undefined;
+            return undefined;
+          },
+          getPrototypeOf() {
+            throw new Error('proto-boom');
+          },
+        },
+      );
+      return {
+        user: {
+          label: 'keep-me',
+          id() {
+            return proxy;
+          },
+        },
+      };
+    }
+    const classic = singular(
+      await executeClassic({ schema, document, rootValue: makeRoot() }),
+    );
+    const planned = singular(
+      await executePlanned({ schema, document, rootValue: makeRoot() }),
+    );
+    expect(planned).toEqual(classic);
+    expect(planned.data).toEqual({ user: { id: null, label: 'keep-me' } });
+    expect(planned.errors?.[0]?.message).toBe('proto-boom');
+    expect(planned.errors?.[0]?.path).toEqual(['user', 'id']);
+  });
+
+  it('4741927066 NonNull profile reject path includes profile', async () => {
+    const Profile = new GraphQLObjectType({
+      name: 'Profile',
+      fields: { id: { type: GraphQLID } },
+    });
+    const User = new GraphQLObjectType({
+      name: 'User',
+      fields: { profile: { type: new GraphQLNonNull(Profile) } },
+    });
+    const schema = new GraphQLSchema({
+      query: new GraphQLObjectType({
+        name: 'Query',
+        fields: { user: { type: User } },
+      }),
+    });
+    const document = parse('{ user { profile { id } } }');
+    const rootValue = {
+      user: {
+        get profile() {
+          return Promise.reject(new Error('offline'));
+        },
+      },
+    };
+    const classic = singular(await executeClassic({ schema, document, rootValue }));
+    const planned = singular(await executePlanned({ schema, document, rootValue }));
+    expect(planned).toEqual(classic);
+    expect(planned.data).toEqual({ user: null });
+    expect(planned.errors?.[0]?.message).toBe('offline');
+    expect(planned.errors?.[0]?.path).toEqual(['user', 'profile']);
+  });
+
+  it('4741927079 AggregateError CRITICAL from retained profile promise', async () => {
+    const Profile = new GraphQLObjectType({
+      name: 'Profile',
+      fields: { id: { type: GraphQLID } },
+    });
+    const User = new GraphQLObjectType({
+      name: 'User',
+      fields: {
+        profile: { type: Profile },
+        ok: { type: GraphQLString },
+      },
+    });
+    const schema = new GraphQLSchema({
+      query: new GraphQLObjectType({
+        name: 'Query',
+        fields: { user: { type: User } },
+      }),
+    });
+    const document = parse('{ user { profile { id } ok } }');
+    const critical = new GraphQLError('crit', {
+      extensions: { [CRITICAL_ERROR]: true },
+    });
+    const rootValue = {
+      user: {
+        ok: 'yes',
+        get profile() {
+          return Promise.reject(new AggregateError([critical], 'agg'));
+        },
+      },
+    };
+    const classic = singular(await executeClassic({ schema, document, rootValue }));
+    const planned = singular(await executePlanned({ schema, document, rootValue }));
+    expect(planned).toEqual(classic);
+    expect(planned.data).toBeNull();
+    expect(planned.errors?.[0]?.message).toBe('crit');
+    expect(planned.errors?.[0]?.extensions?.[CRITICAL_ERROR]).toBe(true);
+    expect(planned.errors?.[0]?.path).toEqual(['user', 'profile']);
+  });
+
+  it('4741927092 leaf-list method result classified once', async () => {
+    const schema = new GraphQLSchema({
+      query: new GraphQLObjectType({
+        name: 'Query',
+        fields: { scores: { type: new GraphQLList(GraphQLInt) } },
+      }),
+    });
+    const document = parse('{ scores }');
+    function makeRoot() {
+      let thenReads = 0;
+      const arr: number[] = Object.assign([1], {});
+      Object.defineProperty(arr, 'then', {
+        configurable: true,
+        enumerable: false,
+        get() {
+          thenReads += 1;
+          if (thenReads === 1) return undefined;
+          throw new Error('second-then-read');
+        },
+      });
+      return {
+        scores() {
+          return arr;
+        },
+        getThenReads: () => thenReads,
+      };
+    }
+    const c = makeRoot();
+    const classic = singular(await executeClassic({ schema, document, rootValue: c }));
+    const p = makeRoot();
+    const planned = singular(await executePlanned({ schema, document, rootValue: p }));
+    expect(planned).toEqual(classic);
+    expect(planned.data).toEqual({ scores: [1] });
+    expect(c.getThenReads()).toBe(1);
+    expect(p.getThenReads()).toBe(1);
+  });
+
+  it('4741927108 fulfilled leaf-list iterator throw does not hang', async () => {
+    const schema = new GraphQLSchema({
+      query: new GraphQLObjectType({
+        name: 'Query',
+        fields: {
+          scores: { type: new GraphQLList(GraphQLInt) },
+          ok: { type: GraphQLString, resolve: () => 'yes' },
+        },
+      }),
+    });
+    const document = parse('{ scores ok }');
+    function makeRoot() {
+      return {
+        scores() {
+          return Promise.resolve(
+            (function* () {
+              yield new Promise(() => {
+                /* never settles */
+              });
+              throw new Error('iter-boom');
+            })(),
+          );
+        },
+      };
+    }
+    const classic = singular(await executeClassic({ schema, document, rootValue: makeRoot() }));
+    const planned = singular(await executePlanned({ schema, document, rootValue: makeRoot() }));
+    expect(planned).toEqual(classic);
+    expect(planned.data).toEqual({ scores: null, ok: 'yes' });
+    expect(planned.errors?.[0]?.message).toBe('iter-boom');
+  });
+});
+
