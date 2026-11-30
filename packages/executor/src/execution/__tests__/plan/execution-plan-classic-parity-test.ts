@@ -3434,12 +3434,8 @@ describe('R42 classic parity (CR 6115823457)', () => {
         },
       };
     }
-    const classic = singular(
-      await executeClassic({ schema, document, rootValue: makeRoot() }),
-    );
-    const planned = singular(
-      await executePlanned({ schema, document, rootValue: makeRoot() }),
-    );
+    const classic = singular(await executeClassic({ schema, document, rootValue: makeRoot() }));
+    const planned = singular(await executePlanned({ schema, document, rootValue: makeRoot() }));
     expect(planned).toEqual(classic);
     expect(planned.data).toEqual({ user: { id: null, label: 'keep-me' } });
     expect(planned.errors?.[0]?.message).toBe('proto-boom');
@@ -3585,4 +3581,3 @@ describe('R42 classic parity (CR 6115823457)', () => {
     expect(planned.errors?.[0]?.message).toBe('iter-boom');
   });
 });
-
