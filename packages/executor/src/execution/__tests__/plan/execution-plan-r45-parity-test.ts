@@ -285,34 +285,71 @@ describe('R45 classic parity (CR 4756640656–0779)', () => {
     expect(planned).toEqual(classic);
   });
 
-  it('4756640736 wait for leaf-list item runner before publish', async () => {
+  it('4756640736/4756896918 nested leaf-list runner waits for pending item', async () => {
+    const User = new GraphQLObjectType({
+      name: 'User',
+      fields: {
+        scores: { type: new GraphQLList(new GraphQLNonNull(GraphQLInt)) },
+      },
+    });
     const schema = new GraphQLSchema({
       query: new GraphQLObjectType({
         name: 'Query',
-        fields: {
-          scores: { type: new GraphQLList(new GraphQLNonNull(GraphQLInt)) },
-        },
+        fields: { user: { type: User } },
       }),
     });
-    const document = parse('{ scores }');
+    const document = parse('{ user { scores } }');
     let resolveItem!: (v: number) => void;
     const pending = new Promise<number>(r => {
       resolveItem = r;
     });
     const rootValue = {
-      get scores() {
-        return Promise.resolve([pending]);
+      user: {
+        get scores() {
+          return Promise.resolve([pending]);
+        },
       },
     };
     const classicP = executeClassic({ schema, document, rootValue });
     const plannedP = executePlanned({ schema, document, rootValue });
-    // Allow microtasks to start
     await Promise.resolve();
+    let plannedSettledEarly = false;
+    void plannedP.then(
+      () => {
+        plannedSettledEarly = true;
+      },
+      () => {
+        plannedSettledEarly = true;
+      },
+    );
+    await Promise.resolve();
+    expect(plannedSettledEarly).toBe(false);
     resolveItem(1);
     const classic = await classicP;
     const planned = await plannedP;
     expect(planned).toEqual(classic);
-    expect(planned.data).toEqual({ scores: [1] });
+    expect(planned.data).toEqual({ user: { scores: [1] } });
+
+    let rejectItem!: (e: Error) => void;
+    const pendingReject = new Promise<number>((_r, j) => {
+      rejectItem = j;
+    });
+    const rootReject = {
+      user: {
+        get scores() {
+          return Promise.resolve([pendingReject]);
+        },
+      },
+    };
+    const classicR = executeClassic({ schema, document, rootValue: rootReject });
+    const plannedR = executePlanned({ schema, document, rootValue: rootReject });
+    await Promise.resolve();
+    rejectItem(new Error('item-boom'));
+    const classicReject = await classicR;
+    const plannedReject = await plannedR;
+    expect(plannedReject).toEqual(classicReject);
+    expect(plannedReject.data).toEqual({ user: { scores: null } });
+    expect(plannedReject.errors?.[0]?.path).toEqual(['user', 'scores', 0]);
   });
 
   it('4756640745 leaf-list property negative then classified once', async () => {

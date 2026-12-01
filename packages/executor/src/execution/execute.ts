@@ -194,25 +194,63 @@ function completeRetainedThenable(
     return { kind: 'sync-reject', reason: rawError };
   }
   // Returned chain may still reject after an inline fulfillment — join it.
+  // Attach inside this boundary (do not Promise.resolve first): sync then()
+  // throws and then-getter probes must stay on this field, before siblings.
   let chainIsPromise = false;
   try {
     chainIsPromise = chain != null && isPromise(chain);
-  } catch {
-    chainIsPromise = false;
+  } catch (rawError) {
+    return { kind: 'sync-reject', reason: rawError };
   }
   if (chainIsPromise) {
-    return { kind: 'async', promise: Promise.resolve(chain as PromiseLike<unknown>) };
+    try {
+      const joined = (chain as PromiseLike<unknown>).then(
+        value => value,
+        (reason: unknown) => {
+          throw reason instanceof Error ? reason : coerceError(reason);
+        },
+      );
+      return { kind: 'async', promise: Promise.resolve(joined) };
+    } catch (rawError) {
+      return { kind: 'sync-reject', reason: rawError };
+    }
   }
   if (sawSync) {
     if (rejectedSync) {
       return { kind: 'sync-reject', reason: syncReject };
     }
-    if (!isPromise(syncValue)) {
+    let valueIsPromise = false;
+    try {
+      valueIsPromise = isPromise(syncValue);
+    } catch (rawError) {
+      return { kind: 'sync-reject', reason: rawError };
+    }
+    if (!valueIsPromise) {
       return { kind: 'sync', value: syncValue };
     }
-    return { kind: 'async', promise: Promise.resolve(syncValue as PromiseLike<unknown>) };
+    try {
+      const joined = (syncValue as PromiseLike<unknown>).then(
+        value => value,
+        (reason: unknown) => {
+          throw reason instanceof Error ? reason : coerceError(reason);
+        },
+      );
+      return { kind: 'async', promise: Promise.resolve(joined) };
+    } catch (rawError) {
+      return { kind: 'sync-reject', reason: rawError };
+    }
   }
-  return { kind: 'async', promise: Promise.resolve(chain as PromiseLike<unknown>) };
+  try {
+    const joined = (chain as PromiseLike<unknown>).then(
+      value => value,
+      (reason: unknown) => {
+        throw reason instanceof Error ? reason : coerceError(reason);
+      },
+    );
+    return { kind: 'async', promise: Promise.resolve(joined) };
+  } catch (rawError) {
+    return { kind: 'sync-reject', reason: rawError };
+  }
 }
 
 /**
@@ -2868,7 +2906,7 @@ function executePlannedSyncObjectFieldsPlain(
           };
           const retained = completeRetainedThenable(property as PromiseLike<unknown>, resolved => {
             try {
-              return completePlannedLeafListValue(
+              const completedList = completePlannedLeafListValue(
                 exeContext,
                 fieldPlan,
                 fieldNodes,
@@ -2877,6 +2915,21 @@ function executePlannedSyncObjectFieldsPlain(
                 getRunner,
                 writeField,
               );
+              // Settle inside this callback (before returning a sparse array up
+              // the thenable chain). A deferred outer writeField(array) can
+              // otherwise overwrite a NonNull item bubble's writeField(null).
+              if (completedList === undefined) {
+                return completedList;
+              }
+              if (runner == null) {
+                return completedList;
+              }
+              writeField(completedList);
+              if (results[responseName] == null) {
+                runner.forceSettle();
+                return results[responseName];
+              }
+              return settleLocalLeafList(runner, () => results[responseName]);
             } catch (rawError) {
               return handleThinObjectListResolverError(
                 rawError,
@@ -2888,6 +2941,7 @@ function executePlannedSyncObjectFieldsPlain(
             }
           });
           if (retained.kind === 'sync-reject') {
+            exeContext.signal?.throwIfAborted();
             writeField(
               handleThinObjectListResolverError(
                 retained.reason,
@@ -2904,7 +2958,6 @@ function executePlannedSyncObjectFieldsPlain(
             if (retained.value !== undefined) {
               writeField(retained.value);
             }
-            runner?.forceSettle();
             continue;
           }
           results[responseName] = undefined;
@@ -2913,9 +2966,9 @@ function executePlannedSyncObjectFieldsPlain(
               if (value !== undefined) {
                 writeField(value);
               }
-              runner?.forceSettle();
             },
             (rawError: unknown) => {
+              exeContext.signal?.throwIfAborted();
               writeField(
                 handleThinObjectListResolverError(
                   rawError,
@@ -8159,7 +8212,7 @@ function tryExecutePlannedSyncObjectFieldsFast(
           };
           const retained = completeRetainedThenable(property as PromiseLike<unknown>, resolved => {
             try {
-              return completePlannedLeafListValue(
+              const completedList = completePlannedLeafListValue(
                 exeContext,
                 fieldPlan,
                 fieldNodes,
@@ -8168,6 +8221,21 @@ function tryExecutePlannedSyncObjectFieldsFast(
                 getRunner,
                 writeField,
               );
+              // Settle inside this callback (before returning a sparse array up
+              // the thenable chain). A deferred outer writeField(array) can
+              // otherwise overwrite a NonNull item bubble's writeField(null).
+              if (completedList === undefined) {
+                return completedList;
+              }
+              if (runner == null) {
+                return completedList;
+              }
+              writeField(completedList);
+              if (results[responseName] == null) {
+                runner.forceSettle();
+                return results[responseName];
+              }
+              return settleLocalLeafList(runner, () => results[responseName]);
             } catch (rawError) {
               return handleThinObjectListResolverError(
                 rawError,
@@ -8179,6 +8247,7 @@ function tryExecutePlannedSyncObjectFieldsFast(
             }
           });
           if (retained.kind === 'sync-reject') {
+            exeContext.signal?.throwIfAborted();
             writeField(
               handleThinObjectListResolverError(
                 retained.reason,
@@ -8196,7 +8265,6 @@ function tryExecutePlannedSyncObjectFieldsFast(
             if (retained.value !== undefined) {
               writeField(retained.value);
             }
-            runner?.forceSettle();
             recordedGetterError = true;
             continue;
           }
@@ -8206,9 +8274,9 @@ function tryExecutePlannedSyncObjectFieldsFast(
               if (value !== undefined) {
                 writeField(value);
               }
-              runner?.forceSettle();
             },
             (rawError: unknown) => {
+              exeContext.signal?.throwIfAborted();
               writeField(
                 handleThinObjectListResolverError(
                   rawError,
