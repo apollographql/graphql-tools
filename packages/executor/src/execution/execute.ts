@@ -54,7 +54,12 @@ import {
   type FieldsAndPatches,
 } from '@graphql-tools/utils';
 import { TypedDocumentNode } from '@graphql-typed-document-node/core';
-import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
+import {
+  handleMaybePromise,
+  isActualPromise,
+  isPromise,
+  type MaybePromise,
+} from '@whatwg-node/promise-helpers';
 import { coerceError } from './coerceError.js';
 import { CompactExecutionResultMap } from './compactExecutionResultMap.js';
 import { completeLeafValue, locateListItemError } from './completeShared.js';
@@ -142,12 +147,82 @@ function observePendingFieldWork(promise: Promise<void>): Promise<void> {
   return promise;
 }
 
+/** Coerce a thenable to a native Promise without forcing a microtask when it already is one. */
+function asNativePromise(thenable: PromiseLike<unknown>): Promise<unknown> {
+  return isActualPromise(thenable) ? (thenable as Promise<unknown>) : Promise.resolve(thenable);
+}
+
+/**
+ * Join a thenable with identity/coerce handlers. If `.then` completes inline
+ * with a non-thenable value, return sync — do not wrap in `Promise.resolve`
+ * (that breaks `executeSync` when classic stays synchronous).
+ */
+function joinRetainedChain(
+  thenable: PromiseLike<unknown>,
+):
+  | { kind: 'sync'; value: unknown }
+  | { kind: 'sync-reject'; reason: unknown }
+  | { kind: 'async'; promise: Promise<unknown> } {
+  let sawSync = false;
+  let syncValue: unknown;
+  let syncReject: unknown;
+  let rejectedSync = false;
+  let joined: unknown;
+  try {
+    joined = thenable.then(
+      value => {
+        if (!sawSync) {
+          sawSync = true;
+          syncValue = value;
+        }
+        return value;
+      },
+      (reason: unknown) => {
+        if (!sawSync) {
+          sawSync = true;
+          rejectedSync = true;
+          syncReject = reason;
+        }
+        throw reason instanceof Error ? reason : coerceError(reason);
+      },
+    );
+  } catch (rawError) {
+    return { kind: 'sync-reject', reason: rawError };
+  }
+  if (sawSync) {
+    if (rejectedSync) {
+      return { kind: 'sync-reject', reason: syncReject };
+    }
+    let valueIsPromise = false;
+    try {
+      valueIsPromise = isPromise(syncValue);
+    } catch (rawError) {
+      return { kind: 'sync-reject', reason: rawError };
+    }
+    if (!valueIsPromise) {
+      return { kind: 'sync', value: syncValue };
+    }
+    return { kind: 'async', promise: asNativePromise(syncValue as PromiseLike<unknown>) };
+  }
+  let joinedIsPromise = false;
+  try {
+    joinedIsPromise = joined != null && isPromise(joined);
+  } catch (rawError) {
+    return { kind: 'sync-reject', reason: rawError };
+  }
+  if (joinedIsPromise) {
+    return { kind: 'async', promise: asNativePromise(joined as PromiseLike<unknown>) };
+  }
+  return { kind: 'sync', value: joined };
+}
+
 /**
  * Attach completion to a retained thenable via `.then` directly so an
  * inline-fulfilling thenable stays synchronous (classic executeField).
  * `Promise.resolve(thenable)` would defer to a microtask and reorder siblings.
  * When `.then` returns another thenable (e.g. fulfill inline then reject),
  * join that chain — do not abandon it after a sync fulfillment value.
+ * If the returned chain also completes inline, stay sync (executeSync parity).
  */
 function completeRetainedThenable(
   thenable: PromiseLike<unknown>,
@@ -203,17 +278,7 @@ function completeRetainedThenable(
     return { kind: 'sync-reject', reason: rawError };
   }
   if (chainIsPromise) {
-    try {
-      const joined = (chain as PromiseLike<unknown>).then(
-        value => value,
-        (reason: unknown) => {
-          throw reason instanceof Error ? reason : coerceError(reason);
-        },
-      );
-      return { kind: 'async', promise: Promise.resolve(joined) };
-    } catch (rawError) {
-      return { kind: 'sync-reject', reason: rawError };
-    }
+    return joinRetainedChain(chain as PromiseLike<unknown>);
   }
   if (sawSync) {
     if (rejectedSync) {
@@ -228,29 +293,9 @@ function completeRetainedThenable(
     if (!valueIsPromise) {
       return { kind: 'sync', value: syncValue };
     }
-    try {
-      const joined = (syncValue as PromiseLike<unknown>).then(
-        value => value,
-        (reason: unknown) => {
-          throw reason instanceof Error ? reason : coerceError(reason);
-        },
-      );
-      return { kind: 'async', promise: Promise.resolve(joined) };
-    } catch (rawError) {
-      return { kind: 'sync-reject', reason: rawError };
-    }
+    return joinRetainedChain(syncValue as PromiseLike<unknown>);
   }
-  try {
-    const joined = (chain as PromiseLike<unknown>).then(
-      value => value,
-      (reason: unknown) => {
-        throw reason instanceof Error ? reason : coerceError(reason);
-      },
-    );
-    return { kind: 'async', promise: Promise.resolve(joined) };
-  } catch (rawError) {
-    return { kind: 'sync-reject', reason: rawError };
-  }
+  return joinRetainedChain(chain as PromiseLike<unknown>);
 }
 
 /**
@@ -2901,7 +2946,12 @@ function executePlannedSyncObjectFieldsPlain(
             );
           let runner: PlannedWorkRunner | undefined;
           const getRunner = (): PlannedWorkRunner => (runner ??= new PlannedWorkRunner());
+          // Live slot separate from the response placeholder: async handoff
+          // zeroes results[responseName] while items still mutate this value
+          // (same pattern as executeLeafListFieldWithLocalRunner).
+          let fieldValue: unknown;
           const writeField = (value: unknown): void => {
+            fieldValue = value;
             results[responseName] = value;
           };
           const retained = completeRetainedThenable(property as PromiseLike<unknown>, resolved => {
@@ -2925,11 +2975,11 @@ function executePlannedSyncObjectFieldsPlain(
                 return completedList;
               }
               writeField(completedList);
-              if (results[responseName] == null) {
+              if (fieldValue == null) {
                 runner.forceSettle();
-                return results[responseName];
+                return fieldValue;
               }
-              return settleLocalLeafList(runner, () => results[responseName]);
+              return settleLocalLeafList(runner, () => fieldValue);
             } catch (rawError) {
               return handleThinObjectListResolverError(
                 rawError,
@@ -8207,7 +8257,12 @@ function tryExecutePlannedSyncObjectFieldsFast(
             );
           let runner: PlannedWorkRunner | undefined;
           const getRunner = (): PlannedWorkRunner => (runner ??= new PlannedWorkRunner());
+          // Live slot separate from the response placeholder: async handoff
+          // zeroes results[responseName] while items still mutate this value
+          // (same pattern as executeLeafListFieldWithLocalRunner).
+          let fieldValue: unknown;
           const writeField = (value: unknown): void => {
+            fieldValue = value;
             results[responseName] = value;
           };
           const retained = completeRetainedThenable(property as PromiseLike<unknown>, resolved => {
@@ -8231,11 +8286,11 @@ function tryExecutePlannedSyncObjectFieldsFast(
                 return completedList;
               }
               writeField(completedList);
-              if (results[responseName] == null) {
+              if (fieldValue == null) {
                 runner.forceSettle();
-                return results[responseName];
+                return fieldValue;
               }
-              return settleLocalLeafList(runner, () => results[responseName]);
+              return settleLocalLeafList(runner, () => fieldValue);
             } catch (rawError) {
               return handleThinObjectListResolverError(
                 rawError,

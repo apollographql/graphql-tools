@@ -25,6 +25,7 @@ import {
   CRITICAL_ERROR,
   execute,
   executeImpl,
+  executeSync,
   isExecutionPlanningEnabled,
   setExecutionPlanningEnabled,
   subscribe,
@@ -80,6 +81,7 @@ async function executePlanned(args: {
   document: Parameters<typeof compileExecutionPlan>[0]['document'];
   rootValue?: unknown;
   variableValues?: Record<string, unknown> | null;
+  signal?: AbortSignal;
 }): Promise<SingularExecutionResult> {
   const plan = compileExecutionPlan({ schema: args.schema, document: args.document });
   expect(isExecutionPlan(plan)).toBe(true);
@@ -88,6 +90,7 @@ async function executePlanned(args: {
       plan: plan as never,
       rootValue: args.rootValue,
       variableValues: args.variableValues ?? undefined,
+      signal: args.signal,
     }),
   );
 }
@@ -3801,31 +3804,6 @@ describe('R43 classic parity (CR 4743690562–0610)', () => {
 
 // --- merged from execution-plan-r44-parity-test.ts ---
 describe('R44 classic parity (CR 4756252276–2379)', () => {
-  function singular(r: unknown): SingularExecutionResult {
-    if (r && typeof r === 'object' && 'initialResult' in (r as object)) {
-      throw new Error('unexpected incremental');
-    }
-    return r as SingularExecutionResult;
-  }
-
-  async function executeClassic(
-    args: Parameters<typeof execute>[0],
-  ): Promise<SingularExecutionResult> {
-    setExecutionPlanningEnabled(false);
-    try {
-      return singular(await execute(args));
-    } finally {
-      setExecutionPlanningEnabled(true);
-    }
-  }
-
-  async function executePlanned(
-    args: Parameters<typeof execute>[0],
-  ): Promise<SingularExecutionResult> {
-    setExecutionPlanningEnabled(true);
-    return singular(await execute(args));
-  }
-
   it('4756252284 disableErrorPropagation retained NonNull reject keeps siblings', async () => {
     const Profile = new GraphQLObjectType({
       name: 'Profile',
@@ -4075,31 +4053,6 @@ describe('R44 classic parity (CR 4756252276–2379)', () => {
 
 // --- merged from execution-plan-r45-parity-test.ts ---
 describe('R45 classic parity (CR 4756640656–0779)', () => {
-  function singular(r: unknown): SingularExecutionResult {
-    if (r && typeof r === 'object' && 'initialResult' in (r as object)) {
-      throw new Error('unexpected incremental');
-    }
-    return r as SingularExecutionResult;
-  }
-
-  async function executeClassic(
-    args: Parameters<typeof execute>[0],
-  ): Promise<SingularExecutionResult> {
-    setExecutionPlanningEnabled(false);
-    try {
-      return singular(await execute(args));
-    } finally {
-      setExecutionPlanningEnabled(true);
-    }
-  }
-
-  async function executePlanned(
-    args: Parameters<typeof execute>[0],
-  ): Promise<SingularExecutionResult> {
-    setExecutionPlanningEnabled(true);
-    return singular(await execute(args));
-  }
-
   it('4756640656 root leaf method abort rejects with abort reason', async () => {
     const schema = new GraphQLSchema({
       query: new GraphQLObjectType({
@@ -4379,7 +4332,9 @@ describe('R45 classic parity (CR 4756640656–0779)', () => {
         plannedSettledEarly = true;
       },
     );
-    await Promise.resolve();
+    // Drain the microtask queue (and one macrotask) so an early response
+    // settlement cannot hide behind a pending Promise.resolve sample.
+    await new Promise<void>(r => setImmediate(r));
     expect(plannedSettledEarly).toBe(false);
     // Keep the probe referenced so eslint does not flag a floating thenable.
     expect(earlySettleProbe).toBeInstanceOf(Promise);
@@ -4532,31 +4487,6 @@ describe('R45 classic parity (CR 4756640656–0779)', () => {
 
 // --- merged from execution-plan-r46-parity-test.ts ---
 describe('R46 classic parity (CR 4756896936–6994)', () => {
-  function singular(r: unknown): SingularExecutionResult {
-    if (r && typeof r === 'object' && 'initialResult' in (r as object)) {
-      throw new Error('unexpected incremental');
-    }
-    return r as SingularExecutionResult;
-  }
-
-  async function executeClassic(
-    args: Parameters<typeof execute>[0],
-  ): Promise<SingularExecutionResult> {
-    setExecutionPlanningEnabled(false);
-    try {
-      return singular(await execute(args));
-    } finally {
-      setExecutionPlanningEnabled(true);
-    }
-  }
-
-  async function executePlanned(
-    args: Parameters<typeof execute>[0],
-  ): Promise<SingularExecutionResult> {
-    setExecutionPlanningEnabled(true);
-    return singular(await execute(args));
-  }
-
   it('4756896936 returned chain then-getter throw nulls profile', async () => {
     const Profile = new GraphQLObjectType({
       name: 'Profile',
@@ -4695,5 +4625,90 @@ describe('R46 classic parity (CR 4756896936–6994)', () => {
     }
     expect(classicErr).toBe(reasonC);
     expect(plannedErr).toBe(reasonP);
+  });
+});
+
+// --- CR 4757806177 / 4757806187 ---
+describe('R47 classic parity (CR 4757806177–6187)', () => {
+  it('4757806177 returned chain then(resolve) inline stays executeSync', () => {
+    const Profile = new GraphQLObjectType({
+      name: 'Profile',
+      fields: { id: { type: GraphQLString } },
+    });
+    const User = new GraphQLObjectType({
+      name: 'User',
+      fields: {
+        profile: { type: Profile },
+        label: { type: GraphQLString },
+      },
+    });
+    const schema = new GraphQLSchema({
+      query: new GraphQLObjectType({
+        name: 'Query',
+        fields: { user: { type: User } },
+      }),
+    });
+    const document = parse('{ user { profile { id } label } }');
+    const completed = { id: 'p1' };
+    function makeRoot() {
+      return {
+        user: {
+          label: 'keep',
+          profile: {
+            then(onFulfilled?: (v: unknown) => unknown) {
+              const next = onFulfilled ? onFulfilled(completed) : completed;
+              return {
+                then(resolve?: (v: unknown) => unknown) {
+                  return resolve ? resolve(next) : next;
+                },
+              };
+            },
+          },
+        },
+      };
+    }
+    const classic = executeSync({ schema, document, rootValue: makeRoot() });
+    const plan = compileExecutionPlan({ schema, document });
+    expect(isExecutionPlan(plan)).toBe(true);
+    const planned = executeSync({ plan: plan as never, rootValue: makeRoot() });
+    expect(planned).toEqual(classic);
+    expect((planned as SingularExecutionResult).data).toEqual({
+      user: { profile: { id: 'p1' }, label: 'keep' },
+    });
+  });
+
+  it('4757806187 inline leaf-list thenable keeps fieldValue through async handoff', async () => {
+    const User = new GraphQLObjectType({
+      name: 'User',
+      fields: {
+        scores: { type: new GraphQLList(new GraphQLNonNull(GraphQLInt)) },
+        label: { type: GraphQLString },
+      },
+    });
+    const schema = new GraphQLSchema({
+      query: new GraphQLObjectType({
+        name: 'Query',
+        fields: { user: { type: User } },
+      }),
+    });
+    const document = parse('{ user { scores label } }');
+    let resolveItem!: (v: number) => void;
+    const pending = new Promise<number>(r => {
+      resolveItem = r;
+    });
+    const scores = {
+      then(onFulfilled?: (v: unknown) => unknown) {
+        return onFulfilled ? onFulfilled([pending]) : [pending];
+      },
+    };
+    const rootValue = { user: { scores, label: 'ok' } };
+    const classicP = executeClassic({ schema, document, rootValue });
+    const plannedP = executePlanned({ schema, document, rootValue });
+    await new Promise<void>(r => setImmediate(r));
+    resolveItem(1);
+    const classic = await classicP;
+    const planned = await plannedP;
+    expectExecutionParity(planned, classic);
+    expect(planned.data).toEqual({ user: { scores: [1], label: 'ok' } });
   });
 });
