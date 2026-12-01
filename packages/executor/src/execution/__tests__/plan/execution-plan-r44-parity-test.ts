@@ -1,6 +1,5 @@
 /** R44 classic/planned locks for CR 4756252276–2369 (e6b54 review). */
 import {
-  GraphQLError,
   GraphQLID,
   GraphQLInt,
   GraphQLList,
@@ -11,7 +10,6 @@ import {
   parse,
 } from 'graphql';
 import {
-  CRITICAL_ERROR,
   execute,
   setExecutionPlanningEnabled,
   type SingularExecutionResult,
