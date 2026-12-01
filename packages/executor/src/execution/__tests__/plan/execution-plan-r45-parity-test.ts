@@ -314,7 +314,7 @@ describe('R45 classic parity (CR 4756640656–0779)', () => {
     const plannedP = executePlanned({ schema, document, rootValue });
     await Promise.resolve();
     let plannedSettledEarly = false;
-    void plannedP.then(
+    const earlySettleProbe = plannedP.then(
       () => {
         plannedSettledEarly = true;
       },
@@ -324,6 +324,8 @@ describe('R45 classic parity (CR 4756640656–0779)', () => {
     );
     await Promise.resolve();
     expect(plannedSettledEarly).toBe(false);
+    // Keep the probe referenced so eslint does not flag a floating thenable.
+    expect(earlySettleProbe).toBeInstanceOf(Promise);
     resolveItem(1);
     const classic = await classicP;
     const planned = await plannedP;
