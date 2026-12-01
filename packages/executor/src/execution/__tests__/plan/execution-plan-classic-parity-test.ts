@@ -1228,7 +1228,7 @@ describe('R39 classic parity (CR 8433/8456/8468)', () => {
       },
     };
     const args = { schema, document, rootValue };
-    const planned = singular(await execute(args));
+    const planned = await executePlanned(args);
     const classic = await executeClassic(args);
     expect(classic.data).toEqual({ ok: 'yes', score: null });
     expect(classic.errors?.[0]?.path).toEqual(['score']);
@@ -1273,13 +1273,11 @@ describe('R39 classic parity (CR 8433/8456/8468)', () => {
       rootValue: { users: [makeProxy()] },
     });
     User.isTypeOf = undefined;
-    const planned = singular(
-      await execute({
-        schema,
-        document,
-        rootValue: { users: [makeProxy()] },
-      }),
-    );
+    const planned = await executePlanned({
+      schema,
+      document,
+      rootValue: { users: [makeProxy()] },
+    });
     expect(classic.data).toEqual({ users: [{ id: 'a' }] });
     expect(planned.data).toEqual(classic.data);
     expect(planned.errors).toEqual(classic.errors);
@@ -1330,13 +1328,11 @@ describe('R39 classic parity (CR 8433/8456/8468)', () => {
       document,
       rootValue: makeRoot(),
     });
-    const planned = singular(
-      await execute({
-        schema,
-        document,
-        rootValue: makeRoot(),
-      }),
-    );
+    const planned = await executePlanned({
+      schema,
+      document,
+      rootValue: makeRoot(),
+    });
     expect(classic.data).toEqual({ users: [{ id: 'a' }, { id: 'x' }] });
     expect(planned.data).toEqual(classic.data);
   });
