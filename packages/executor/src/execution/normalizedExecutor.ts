@@ -1,4 +1,4 @@
-import { DocumentNode, getOperationAST, GraphQLSchema } from 'graphql';
+import { getOperationAST, GraphQLSchema } from 'graphql';
 import {
   ExecutionRequest,
   ExecutionResult,
@@ -18,21 +18,19 @@ import { asInternalExecutionPlan } from './plan.js';
 export function normalizedExecutor<TData = any, TVariables = any, TContext = any>(
   args: ExecuteArgs<TData, TVariables, TContext>,
 ): MaybePromise<MaybeAsyncIterable<ExecutionResult<TData>>> {
-  let document: DocumentNode;
-  let operationName: string | undefined;
+  // Plan already resolved the OperationDefinitionNode at compile time — use it
+  // for subscribe vs execute. Document-mode still needs getOperationAST.
+  let operationType: 'query' | 'mutation' | 'subscription';
   if ('plan' in args && args.plan != null) {
-    const plan = asInternalExecutionPlan(args.plan);
-    document = plan.document;
-    operationName = plan.operationName ?? undefined;
+    operationType = asInternalExecutionPlan(args.plan).operation.operation;
   } else {
-    document = args.document;
-    operationName = args.operationName ?? undefined;
+    const operationAST = getOperationAST(args.document, args.operationName);
+    if (operationAST == null) {
+      throw new Error('Must provide an operation.');
+    }
+    operationType = operationAST.operation;
   }
-  const operationAST = getOperationAST(document, operationName);
-  if (operationAST == null) {
-    throw new Error('Must provide an operation.');
-  }
-  if (operationAST.operation === 'subscription') {
+  if (operationType === 'subscription') {
     return subscribe(args);
   }
   return handleMaybePromise(
