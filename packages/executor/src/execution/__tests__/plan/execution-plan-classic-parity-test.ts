@@ -3581,3 +3581,199 @@ describe('R42 classic parity (CR 6115823457)', () => {
     expect(planned.errors?.[0]?.message).toBe('iter-boom');
   });
 });
+
+describe('R43 classic parity (CR 4743690562–0610)', () => {
+  it('4743690562 NonNull retained AggregateError CRITICAL → data null', async () => {
+    const Profile = new GraphQLObjectType({
+      name: 'Profile',
+      fields: { id: { type: GraphQLID } },
+    });
+    const User = new GraphQLObjectType({
+      name: 'User',
+      fields: {
+        profile: { type: new GraphQLNonNull(Profile) },
+        ok: { type: GraphQLString },
+      },
+    });
+    const schema = new GraphQLSchema({
+      query: new GraphQLObjectType({
+        name: 'Query',
+        fields: { user: { type: User } },
+      }),
+    });
+    const document = parse('{ user { profile { id } ok } }');
+    const critical = new GraphQLError('crit', {
+      extensions: { [CRITICAL_ERROR]: true },
+    });
+    const rootValue = {
+      user: {
+        ok: 'yes',
+        get profile() {
+          return Promise.reject(new AggregateError([critical], 'agg'));
+        },
+      },
+    };
+    const classic = singular(await executeClassic({ schema, document, rootValue }));
+    const planned = singular(await executePlanned({ schema, document, rootValue }));
+    expect(planned).toEqual(classic);
+    expect(planned.data).toBeNull();
+    expect(planned.errors?.[0]?.message).toBe('crit');
+    expect(planned.errors?.[0]?.extensions?.[CRITICAL_ERROR]).toBe(true);
+  });
+
+  it('4743690581 AggregateError CRITICAL from instanceof probe → data null', async () => {
+    const User = new GraphQLObjectType({
+      name: 'User',
+      fields: {
+        id: { type: GraphQLString },
+        label: { type: GraphQLString },
+      },
+    });
+    const schema = new GraphQLSchema({
+      query: new GraphQLObjectType({
+        name: 'Query',
+        fields: { user: { type: User } },
+      }),
+    });
+    const document = parse('{ user { id label } }');
+    const critical = new GraphQLError('crit', {
+      extensions: { [CRITICAL_ERROR]: true },
+    });
+    function makeRoot() {
+      const proxy = new Proxy(
+        {},
+        {
+          get(_t, prop) {
+            if (prop === 'then') return undefined;
+            return undefined;
+          },
+          getPrototypeOf() {
+            throw new AggregateError([critical], 'agg');
+          },
+        },
+      );
+      return {
+        user: {
+          label: 'keep-me',
+          id() {
+            return proxy;
+          },
+        },
+      };
+    }
+    const classic = singular(await executeClassic({ schema, document, rootValue: makeRoot() }));
+    const planned = singular(await executePlanned({ schema, document, rootValue: makeRoot() }));
+    expect(planned).toEqual(classic);
+    expect(planned.data).toBeNull();
+    expect(planned.errors?.[0]?.message).toBe('crit');
+  });
+
+  it('4743690597 leaf-list method result Error-probed once', async () => {
+    const schema = new GraphQLSchema({
+      query: new GraphQLObjectType({
+        name: 'Query',
+        fields: { scores: { type: new GraphQLList(GraphQLInt) } },
+      }),
+    });
+    const document = parse('{ scores }');
+    function makeRoot() {
+      let protoReads = 0;
+      const arr = [1];
+      const proxy = new Proxy(arr, {
+        get(t, prop, recv) {
+          if (prop === 'then') return undefined;
+          return Reflect.get(t, prop, recv);
+        },
+        getPrototypeOf() {
+          protoReads += 1;
+          if (protoReads === 1) return Array.prototype;
+          throw new Error('second-proto');
+        },
+      });
+      return {
+        scores() {
+          return proxy;
+        },
+        getProtoReads: () => protoReads,
+      };
+    }
+    const c = makeRoot();
+    const classic = singular(await executeClassic({ schema, document, rootValue: c }));
+    const p = makeRoot();
+    const planned = singular(await executePlanned({ schema, document, rootValue: p }));
+    expect(planned).toEqual(classic);
+    expect(planned.data).toEqual({ scores: [1] });
+    expect(c.getProtoReads()).toBe(1);
+    expect(p.getProtoReads()).toBe(1);
+  });
+
+  it('4743690610 From walker no second unguarded Error probe', async () => {
+    const User = new GraphQLObjectType({
+      name: 'User',
+      fields: {
+        id: { type: GraphQLString },
+        label: { type: GraphQLString },
+        maybe: {
+          type: new GraphQLObjectType({
+            name: 'Maybe',
+            fields: { x: { type: GraphQLString } },
+          }),
+        },
+      },
+    });
+    const schema = new GraphQLSchema({
+      query: new GraphQLObjectType({
+        name: 'Query',
+        fields: { user: { type: User } },
+      }),
+    });
+    const document = parse('{ user { maybe { x } id label } }');
+    function makeRoot() {
+      let maybeReads = 0;
+      let protoReads = 0;
+      const idProxy = new Proxy(
+        {},
+        {
+          get(_t, prop) {
+            if (prop === 'then') return undefined;
+            return undefined;
+          },
+          getPrototypeOf() {
+            protoReads += 1;
+            if (protoReads === 1) return Object.prototype;
+            throw new Error('second-proto');
+          },
+        },
+      );
+      return {
+        user: {
+          label: 'keep-me',
+          get maybe() {
+            maybeReads += 1;
+            if (maybeReads === 1) {
+              return function maybeMethod() {
+                return { x: 'a' };
+              };
+            }
+            return null;
+          },
+          id() {
+            return idProxy;
+          },
+          getProtoReads: () => protoReads,
+        },
+      };
+    }
+    const c = makeRoot();
+    const classic = singular(await executeClassic({ schema, document, rootValue: c }));
+    const p = makeRoot();
+    const planned = singular(await executePlanned({ schema, document, rootValue: p }));
+    expect(planned.data).toEqual(classic.data);
+    expect(planned.data).toEqual({
+      user: { maybe: null, id: null, label: 'keep-me' },
+    });
+    expect(c.user.getProtoReads()).toBe(1);
+    expect(p.user.getProtoReads()).toBe(1);
+    expect(planned.errors?.some(e => e.message === 'second-proto')).toBeFalsy();
+  });
+});
