@@ -1321,7 +1321,7 @@ function executeField(
               pathToArray(path),
               exeContext.schemaCoordinateInErrors && info,
             );
-            result = handleFieldError(exeContext, error, returnType, errors);
+            result = handleFieldError(error, returnType, errors, exeContext.errorPropagation);
             filterSubsequentPayloads(exeContext, path, asyncPayloadRecord);
           }
           return result;
@@ -1333,7 +1333,12 @@ function executeField(
           pathToArray(path),
           exeContext.schemaCoordinateInErrors && info,
         );
-        const handledError = handleFieldError(exeContext, error, returnType, errors);
+        const handledError = handleFieldError(
+          error,
+          returnType,
+          errors,
+          exeContext.errorPropagation,
+        );
         filterSubsequentPayloads(exeContext, path, asyncPayloadRecord);
         return handledError;
       });
@@ -1350,7 +1355,7 @@ function executeField(
           pathToArray(path),
           exeContext.schemaCoordinateInErrors && info,
         );
-        result = handleFieldError(exeContext, error, returnType, errors);
+        result = handleFieldError(error, returnType, errors, exeContext.errorPropagation);
         filterSubsequentPayloads(exeContext, path, asyncPayloadRecord);
       }
       return result;
@@ -1362,7 +1367,7 @@ function executeField(
       pathToArray(path),
       exeContext.schemaCoordinateInErrors && info,
     );
-    const handledError = handleFieldError(exeContext, error, returnType, errors);
+    const handledError = handleFieldError(error, returnType, errors, exeContext.errorPropagation);
     filterSubsequentPayloads(exeContext, path, asyncPayloadRecord);
     return handledError;
   }
@@ -1403,14 +1408,14 @@ export function buildResolveInfo(
 export const CRITICAL_ERROR = 'CRITICAL_ERROR' as const;
 
 function handleFieldError(
-  exeContext: ExecutionContext,
   error: GraphQLError,
   returnType: GraphQLOutputType,
   errors: Array<GraphQLError>,
+  errorPropagation: boolean,
 ): null {
   // If the field type is non-nullable, then it is resolved without any
   // protection from errors, however it still properly locates the error.
-  if (exeContext.errorPropagation && isNonNullType(returnType)) {
+  if (errorPropagation && isNonNullType(returnType)) {
     throw error;
   }
 
@@ -1629,7 +1634,7 @@ async function completeAsyncIteratorValue(
         pathToArray(itemPath),
         exeContext.schemaCoordinateInErrors && info,
       );
-      completedResults.push(handleFieldError(exeContext, error, itemType, errors));
+      completedResults.push(handleFieldError(error, itemType, errors, exeContext.errorPropagation));
       break;
     }
 
@@ -1820,7 +1825,12 @@ function completeListItemValue(
             pathToArray(completedItemPath),
             exeContext.schemaCoordinateInErrors && info,
           );
-          const handledError = handleFieldError(exeContext, error, itemType, errors);
+          const handledError = handleFieldError(
+            error,
+            itemType,
+            errors,
+            exeContext.errorPropagation,
+          );
           filterSubsequentPayloads(exeContext, completedItemPath, asyncPayloadRecord);
           return handledError;
         }),
@@ -1839,7 +1849,7 @@ function completeListItemValue(
       pathToArray(itemPath),
       exeContext.schemaCoordinateInErrors && info,
     );
-    const handledError = handleFieldError(exeContext, error, itemType, errors);
+    const handledError = handleFieldError(error, itemType, errors, exeContext.errorPropagation);
     filterSubsequentPayloads(exeContext, itemPath, asyncPayloadRecord);
     completedResults.push(handledError);
   }
@@ -2495,10 +2505,10 @@ function executeStreamField(
             exeContext.schemaCoordinateInErrors && info,
           );
           const handledError = handleFieldError(
-            exeContext,
             error,
             itemType,
             asyncPayloadRecord.errors,
+            exeContext.errorPropagation,
           );
           filterSubsequentPayloads(exeContext, itemPath, asyncPayloadRecord);
           return handledError;
@@ -2512,7 +2522,12 @@ function executeStreamField(
         pathToArray(itemPath),
         exeContext.schemaCoordinateInErrors && info,
       );
-      completedItem = handleFieldError(exeContext, error, itemType, asyncPayloadRecord.errors);
+      completedItem = handleFieldError(
+        error,
+        itemType,
+        asyncPayloadRecord.errors,
+        exeContext.errorPropagation,
+      );
       filterSubsequentPayloads(exeContext, itemPath, asyncPayloadRecord);
     }
   } catch (error) {
@@ -2565,7 +2580,12 @@ async function executeStreamIteratorItem(
       pathToArray(itemPath),
       exeContext.schemaCoordinateInErrors && info,
     );
-    const value = handleFieldError(exeContext, error, itemType, asyncPayloadRecord.errors);
+    const value = handleFieldError(
+      error,
+      itemType,
+      asyncPayloadRecord.errors,
+      exeContext.errorPropagation,
+    );
     // Mark the group complete without isCompletedIterator, so the error item
     // is still published. Don't continue if iterator throws.
     if (asyncPayloadRecord.streamGroup) {
@@ -2594,10 +2614,10 @@ async function executeStreamIteratorItem(
           exeContext.schemaCoordinateInErrors && info,
         );
         const handledError = handleFieldError(
-          exeContext,
           error,
           itemType,
           asyncPayloadRecord.errors,
+          exeContext.errorPropagation,
         );
         filterSubsequentPayloads(exeContext, itemPath, asyncPayloadRecord);
         return handledError;
@@ -2611,7 +2631,12 @@ async function executeStreamIteratorItem(
       pathToArray(itemPath),
       exeContext.schemaCoordinateInErrors && info,
     );
-    const value = handleFieldError(exeContext, error, itemType, asyncPayloadRecord.errors);
+    const value = handleFieldError(
+      error,
+      itemType,
+      asyncPayloadRecord.errors,
+      exeContext.errorPropagation,
+    );
     filterSubsequentPayloads(exeContext, itemPath, asyncPayloadRecord);
     return { done: false, value };
   }
