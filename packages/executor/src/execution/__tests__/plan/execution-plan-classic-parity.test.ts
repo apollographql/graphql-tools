@@ -49,6 +49,31 @@ function singular(r: unknown): SingularExecutionResult {
   return r as SingularExecutionResult;
 }
 
+/**
+ * Bun's `expect().toEqual` does not treat GraphQLError instances as deep-equal
+ * even when message/path/extensions match (Expected −0 / Received +0). Compare
+ * data + stable error fields instead of the full result object.
+ */
+function expectExecutionParity(
+  planned: SingularExecutionResult,
+  classic: SingularExecutionResult,
+): void {
+  expect(planned.data).toEqual(classic.data);
+  expect(
+    planned.errors?.map(e => ({
+      message: e.message,
+      path: e.path,
+      critical: e.extensions?.[CRITICAL_ERROR],
+    })),
+  ).toEqual(
+    classic.errors?.map(e => ({
+      message: e.message,
+      path: e.path,
+      critical: e.extensions?.[CRITICAL_ERROR],
+    })),
+  );
+}
+
 /** Planned side of a classic/planned comparison — always force a compiled plan. */
 async function executePlanned(args: {
   schema: Parameters<typeof compileExecutionPlan>[0]['schema'];
@@ -1423,7 +1448,7 @@ describe('R39 classic parity (CR 8433/8456/8468)', () => {
       }),
     );
     expect(classic.data).toEqual({ users: [null, { id: 'b' }] });
-    expect(planned).toEqual(classic);
+    expectExecutionParity(planned, classic);
     expect(planned.errors?.[0]?.message).toBe('then-boom');
     expect(planned.errors?.[0]?.path).toEqual(['users', 0]);
   });
@@ -4500,7 +4525,7 @@ describe('R45 classic parity (CR 4756640656–0779)', () => {
     const classic = await executeClassic({ schema, document, rootValue: c });
     const p = makeRoot();
     const planned = await executePlanned({ schema, document, rootValue: p });
-    expect(planned).toEqual(classic);
+    expectExecutionParity(planned, classic);
     expect(p.users[0].getReads()).toBe(1);
   });
 });
