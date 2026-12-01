@@ -4667,7 +4667,13 @@ describe('R47 classic parity (CR 4757806177–6187)', () => {
         },
       };
     }
-    const classic = executeSync({ schema, document, rootValue: makeRoot() });
+    // Force true classic — executeSync(document) can auto-plan when enabled.
+    const classicCtx = buildExecutionContext({ schema, document, rootValue: makeRoot() }, null);
+    if (!('schema' in classicCtx)) {
+      throw new Error('unexpected validation errors');
+    }
+    const classic = executeImpl(classicCtx);
+    expect(classic).not.toBeInstanceOf(Promise);
     const plan = compileExecutionPlan({ schema, document });
     expect(isExecutionPlan(plan)).toBe(true);
     const planned = executeSync({ plan: plan as never, rootValue: makeRoot() });
@@ -4675,6 +4681,109 @@ describe('R47 classic parity (CR 4757806177–6187)', () => {
     expect((planned as SingularExecutionResult).data).toEqual({
       user: { profile: { id: 'p1' }, label: 'keep' },
     });
+  });
+
+  it('4758881555 thenable returning null without callback stays sync null', () => {
+    const Profile = new GraphQLObjectType({
+      name: 'Profile',
+      fields: { id: { type: GraphQLString } },
+    });
+    const User = new GraphQLObjectType({
+      name: 'User',
+      fields: {
+        profile: { type: Profile },
+        label: { type: GraphQLString },
+      },
+    });
+    const schema = new GraphQLSchema({
+      query: new GraphQLObjectType({
+        name: 'Query',
+        fields: { user: { type: User } },
+      }),
+    });
+    const document = parse('{ user { profile { id } label } }');
+    function makeRoot() {
+      return {
+        user: {
+          label: 'keep',
+          profile: {
+            then() {
+              return null;
+            },
+          },
+        },
+      };
+    }
+    const classicCtx = buildExecutionContext({ schema, document, rootValue: makeRoot() }, null);
+    if (!('schema' in classicCtx)) {
+      throw new Error('unexpected validation errors');
+    }
+    const classic = executeImpl(classicCtx);
+    expect(classic).not.toBeInstanceOf(Promise);
+    const plan = compileExecutionPlan({ schema, document });
+    const planned = executeSync({ plan: plan as never, rootValue: makeRoot() });
+    expect(planned).toEqual(classic);
+    expect((planned as SingularExecutionResult).data).toEqual({
+      user: { profile: null, label: 'keep' },
+    });
+    expect((planned as SingularExecutionResult).errors).toBeUndefined();
+  });
+
+  it('4758881537 returned chain late reject after inline fulfill is joined', async () => {
+    const Profile = new GraphQLObjectType({
+      name: 'Profile',
+      fields: { id: { type: GraphQLString } },
+    });
+    const User = new GraphQLObjectType({
+      name: 'User',
+      fields: {
+        profile: { type: Profile },
+        label: { type: GraphQLString },
+      },
+    });
+    const schema = new GraphQLSchema({
+      query: new GraphQLObjectType({
+        name: 'Query',
+        fields: { user: { type: User } },
+      }),
+    });
+    const document = parse('{ user { profile { id } label } }');
+    const completed = { id: 'p1' };
+    function makeRoot() {
+      return {
+        user: {
+          label: 'keep',
+          profile: {
+            then(onFulfilled?: (v: unknown) => unknown) {
+              const next = onFulfilled ? onFulfilled(completed) : completed;
+              return {
+                then(resolve?: (v: unknown) => unknown) {
+                  if (resolve) resolve(next);
+                  return Promise.reject(new Error('late-reject'));
+                },
+              };
+            },
+          },
+        },
+      };
+    }
+    const unhandled: unknown[] = [];
+    const onUnhandled = (r: unknown) => {
+      unhandled.push(r);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const plan = compileExecutionPlan({ schema, document });
+      expect(isExecutionPlan(plan)).toBe(true);
+      const planned = singular(await execute({ plan: plan as never, rootValue: makeRoot() }));
+      await new Promise<void>(r => setImmediate(r));
+      expect(unhandled).toEqual([]);
+      expect(planned.data).toEqual({ user: { profile: null, label: 'keep' } });
+      expect(planned.errors?.[0]?.message).toBe('late-reject');
+      expect(planned.errors?.[0]?.path).toEqual(['user', 'profile']);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
   });
 
   it('4757806187 inline leaf-list thenable keeps fieldValue through async handoff', async () => {

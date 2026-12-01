@@ -54,12 +54,7 @@ import {
   type FieldsAndPatches,
 } from '@graphql-tools/utils';
 import { TypedDocumentNode } from '@graphql-typed-document-node/core';
-import {
-  handleMaybePromise,
-  isActualPromise,
-  isPromise,
-  type MaybePromise,
-} from '@whatwg-node/promise-helpers';
+import { handleMaybePromise, isPromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import { coerceError } from './coerceError.js';
 import { CompactExecutionResultMap } from './compactExecutionResultMap.js';
 import { completeLeafValue, locateListItemError } from './completeShared.js';
@@ -147,15 +142,12 @@ function observePendingFieldWork(promise: Promise<void>): Promise<void> {
   return promise;
 }
 
-/** Coerce a thenable to a native Promise without forcing a microtask when it already is one. */
-function asNativePromise(thenable: PromiseLike<unknown>): Promise<unknown> {
-  return isActualPromise(thenable) ? (thenable as Promise<unknown>) : Promise.resolve(thenable);
-}
-
 /**
  * Join a thenable with identity/coerce handlers. If `.then` completes inline
- * with a non-thenable value, return sync — do not wrap in `Promise.resolve`
- * (that breaks `executeSync` when classic stays synchronous).
+ * with a non-thenable value *and* does not return another thenable, return
+ * sync — do not wrap in `Promise.resolve` (that breaks `executeSync`).
+ * When `.then` returns a thenable after an inline callback (e.g. rejected
+ * native Promise), still join that return value — classic does not abandon it.
  */
 function joinRetainedChain(
   thenable: PromiseLike<unknown>,
@@ -189,6 +181,19 @@ function joinRetainedChain(
   } catch (rawError) {
     return { kind: 'sync-reject', reason: rawError };
   }
+  // Prefer a returned thenable over an inline sync value — a chain may call
+  // onFulfilled sync and still return a pending/rejected Promise.
+  let joinedIsPromise = false;
+  try {
+    joinedIsPromise = joined != null && isPromise(joined);
+  } catch (rawError) {
+    return { kind: 'sync-reject', reason: rawError };
+  }
+  if (joinedIsPromise) {
+    // Promise.resolve(actualPromise) returns the same promise (no extra probe
+    // of .catch/.finally that could throw outside the field boundary).
+    return { kind: 'async', promise: Promise.resolve(joined as PromiseLike<unknown>) };
+  }
   if (sawSync) {
     if (rejectedSync) {
       return { kind: 'sync-reject', reason: syncReject };
@@ -202,16 +207,7 @@ function joinRetainedChain(
     if (!valueIsPromise) {
       return { kind: 'sync', value: syncValue };
     }
-    return { kind: 'async', promise: asNativePromise(syncValue as PromiseLike<unknown>) };
-  }
-  let joinedIsPromise = false;
-  try {
-    joinedIsPromise = joined != null && isPromise(joined);
-  } catch (rawError) {
-    return { kind: 'sync-reject', reason: rawError };
-  }
-  if (joinedIsPromise) {
-    return { kind: 'async', promise: asNativePromise(joined as PromiseLike<unknown>) };
+    return { kind: 'async', promise: Promise.resolve(syncValue as PromiseLike<unknown>) };
   }
   return { kind: 'sync', value: joined };
 }
@@ -295,7 +291,9 @@ function completeRetainedThenable(
     }
     return joinRetainedChain(syncValue as PromiseLike<unknown>);
   }
-  return joinRetainedChain(chain as PromiseLike<unknown>);
+  // then() returned a non-thenable without invoking callbacks (e.g. null).
+  // Do not call .then on it — classic treats the return as the field value.
+  return { kind: 'sync', value: chain };
 }
 
 /**
