@@ -2866,30 +2866,27 @@ function executePlannedSyncObjectFieldsPlain(
           const writeField = (value: unknown): void => {
             results[responseName] = value;
           };
-          const retained = completeRetainedThenable(
-            property as PromiseLike<unknown>,
-            resolved => {
-              try {
-                return completePlannedLeafListValue(
-                  exeContext,
-                  fieldPlan,
-                  fieldNodes,
-                  fieldPath,
-                  resolved,
-                  getRunner,
-                  writeField,
-                );
-              } catch (rawError) {
-                return handleThinObjectListResolverError(
-                  rawError,
-                  locate,
-                  fieldPlan.returnType,
-                  exeContext.errors,
-                  exeContext.errorPropagation,
-                );
-              }
-            },
-          );
+          const retained = completeRetainedThenable(property as PromiseLike<unknown>, resolved => {
+            try {
+              return completePlannedLeafListValue(
+                exeContext,
+                fieldPlan,
+                fieldNodes,
+                fieldPath,
+                resolved,
+                getRunner,
+                writeField,
+              );
+            } catch (rawError) {
+              return handleThinObjectListResolverError(
+                rawError,
+                locate,
+                fieldPlan.returnType,
+                exeContext.errors,
+                exeContext.errorPropagation,
+              );
+            }
+          });
           if (retained.kind === 'sync-reject') {
             writeField(
               handleThinObjectListResolverError(
@@ -8160,30 +8157,27 @@ function tryExecutePlannedSyncObjectFieldsFast(
           const writeField = (value: unknown): void => {
             results[responseName] = value;
           };
-          const retained = completeRetainedThenable(
-            property as PromiseLike<unknown>,
-            resolved => {
-              try {
-                return completePlannedLeafListValue(
-                  exeContext,
-                  fieldPlan,
-                  fieldNodes,
-                  fieldPath,
-                  resolved,
-                  getRunner,
-                  writeField,
-                );
-              } catch (rawError) {
-                return handleThinObjectListResolverError(
-                  rawError,
-                  locate,
-                  fieldPlan.returnType,
-                  exeContext.errors,
-                  exeContext.errorPropagation,
-                );
-              }
-            },
-          );
+          const retained = completeRetainedThenable(property as PromiseLike<unknown>, resolved => {
+            try {
+              return completePlannedLeafListValue(
+                exeContext,
+                fieldPlan,
+                fieldNodes,
+                fieldPath,
+                resolved,
+                getRunner,
+                writeField,
+              );
+            } catch (rawError) {
+              return handleThinObjectListResolverError(
+                rawError,
+                locate,
+                fieldPlan.returnType,
+                exeContext.errors,
+                exeContext.errorPropagation,
+              );
+            }
+          });
           if (retained.kind === 'sync-reject') {
             writeField(
               handleThinObjectListResolverError(
