@@ -16,6 +16,7 @@ const schema = buildSchema(`
     id: ID!
     name: String!
     tags: [String!]!
+    stream: [String!]
   }
 
   directive @experimental_disableErrorPropagation on QUERY | MUTATION | SUBSCRIPTION
@@ -36,6 +37,25 @@ const rootValue = {
 
 function executeQuery(query: string) {
   return execute({ schema, document: parse(query), rootValue });
+}
+
+function rejectingIterable() {
+  const iterator = {
+    returned: false,
+    calls: 0,
+    next() {
+      iterator.calls++;
+      return iterator.calls === 1
+        ? Promise.resolve({ done: false, value: 'a' })
+        : Promise.reject(new Error('next'));
+    },
+    return() {
+      iterator.returned = true;
+      return Promise.resolve({ done: true, value: undefined });
+    },
+    [Symbol.asyncIterator]: () => iterator,
+  };
+  return iterator;
 }
 
 describe('Execute: error propagation', () => {
@@ -99,5 +119,42 @@ describe('Execute: error propagation', () => {
       data: { user: null },
       errors: [{ message: 'name', path: ['user', 'name'], locations: [{ line: 5, column: 11 }] }],
     });
+  });
+
+  it('with `@experimental_disableErrorPropagation` closes a stream whose `next()` rejects', async () => {
+    const iterable = rejectingIterable();
+    const result = await execute({
+      schema,
+      document: parse(`
+        query getStream @experimental_disableErrorPropagation {
+          user {
+            stream @stream(initialCount: 1)
+          }
+        }
+      `),
+      rootValue: { user: { ...rootValue.user, stream: iterable } },
+    });
+    if (!('initialResult' in result)) throw new Error('Expected an incremental result');
+    const subsequent: unknown[] = [];
+    for await (const payload of result.subsequentResults) subsequent.push(payload);
+    expectJSON(subsequent).toDeepEqual([
+      {
+        incremental: [
+          {
+            items: [null],
+            path: ['user', 'stream', 1],
+            errors: [
+              {
+                message: 'next',
+                path: ['user', 'stream', 1],
+                locations: [{ line: 4, column: 13 }],
+              },
+            ],
+          },
+        ],
+        hasNext: false,
+      },
+    ]);
+    expect(iterable.returned).toBe(true);
   });
 });

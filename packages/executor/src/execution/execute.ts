@@ -2586,6 +2586,13 @@ async function executeStreamIteratorItem(
       asyncPayloadRecord.errors,
       exeContext.errorPropagation,
     );
+    // Propagation would close the iterator in executeStreamIterator; keep doing so for
+    // non-null items when the directive stops propagation.
+    if (isNonNullType(itemType) && iterator.return) {
+      iterator.return().catch(() => {
+        // ignore errors
+      });
+    }
     // Mark the group complete without isCompletedIterator, so the error item
     // is still published. Don't continue if iterator throws.
     if (asyncPayloadRecord.streamGroup) {
