@@ -62,6 +62,11 @@ export interface ExecutionContext<TVariables = any, TContext = any> {
   typeResolver: GraphQLTypeResolver<any, TContext>;
   subscribeFieldResolver: GraphQLFieldResolver<any, TContext>;
   errors: Array<GraphQLError>;
+  /**
+   * False when the operation carries `@experimental_disableErrorPropagation`:
+   * a field error then nulls only its own position, also on a non-null field.
+   */
+  errorPropagation: boolean;
   subsequentPayloads: Set<AsyncPayloadRecord>;
   incrementalSpec: IncrementalSpec;
   publisher?: IncrementalPublisherState;

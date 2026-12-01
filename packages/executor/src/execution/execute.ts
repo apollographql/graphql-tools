@@ -175,7 +175,8 @@ function handleRetainedObjectThenableRejection(
     throw locate(bubbled);
   }
   write(
-    handleThinObjectListResolverError(bubbled, locate, fieldPlan.returnType, exeContext.errors),
+    handleThinObjectListResolverError(bubbled, locate, fieldPlan.returnType, exeContext.errors,
+      exeContext.errorPropagation),
   );
 }
 
@@ -613,7 +614,6 @@ const getStreamUsageMemo = memoize2(function getStreamUsageMemo(
  * Namely, schema of the type system that is currently executing,
  * and the fragments defined in the query document
  */
-
 /**
  * Implements the "Executing requests" section of the GraphQL specification,
  * including `@defer` and `@stream` as proposed in
@@ -1178,6 +1178,9 @@ export function buildExecutionContext<TData = any, TVariables = any, TContext = 
     incrementalSpec,
     publisher: incrementalSpec === 'v0.2' ? createIncrementalPublisherState() : undefined,
     errors: [],
+    errorPropagation: !operation.directives?.some(
+      directive => directive.name.value === 'experimental_disableErrorPropagation',
+    ),
     signal,
     getAbortSignal,
     getAsyncHelpers,
@@ -1231,6 +1234,7 @@ export function buildPerEventExecutionContext(
     publisher:
       exeContext.incrementalSpec === 'v0.2' ? createIncrementalPublisherState() : undefined,
     errors: [],
+    errorPropagation: exeContext.errorPropagation,
     signal: exeContext.signal,
     getAbortSignal: exeContext.getAbortSignal,
     getAsyncHelpers: exeContext.getAsyncHelpers,
@@ -2268,7 +2272,7 @@ function executeObjectListFieldThin(
               locate,
               fieldPlan.returnType,
               exeContext.errors,
-            );
+      exeContext.errorPropagation);
           },
         ) as Promise<readonly unknown[] | null>;
       }
@@ -2312,7 +2316,7 @@ function executeObjectListFieldThin(
             locate,
             fieldPlan.returnType,
             exeContext.errors,
-          );
+      exeContext.errorPropagation);
         },
       );
     }
@@ -2341,7 +2345,7 @@ function executeObjectListFieldThin(
       locate,
       fieldPlan.returnType,
       exeContext.errors,
-    );
+      exeContext.errorPropagation);
   }
 }
 
@@ -2354,15 +2358,16 @@ function handleThinObjectListResolverError(
   locate: (rawError: unknown) => GraphQLError,
   returnType: GraphQLOutputType,
   errors: Array<GraphQLError>,
+  errorPropagation: boolean,
 ): null {
   if (rawError instanceof AggregateError && rawError.errors.length > 0) {
     let handled: null = null;
     for (const rawErrorItem of rawError.errors) {
-      handled = handleFieldError(locate(rawErrorItem), returnType, errors);
+      handled = handleFieldError(locate(rawErrorItem), returnType, errors, errorPropagation);
     }
     return handled;
   }
-  return handleFieldError(locate(rawError), returnType, errors);
+  return handleFieldError(locate(rawError), returnType, errors, errorPropagation);
 }
 
 function completeObjectListThinResolved(
@@ -2400,7 +2405,7 @@ function completeObjectListThinResolved(
               locate,
               fieldPlan.returnType,
               exeContext.errors,
-            );
+      exeContext.errorPropagation);
           },
         );
       }
@@ -2422,7 +2427,7 @@ function completeObjectListThinResolved(
             locate,
             fieldPlan.returnType,
             exeContext.errors,
-          );
+      exeContext.errorPropagation);
         },
       );
     }
@@ -2434,7 +2439,7 @@ function completeObjectListThinResolved(
       locate,
       fieldPlan.returnType,
       exeContext.errors,
-    );
+      exeContext.errorPropagation);
   }
 }
 
@@ -2481,7 +2486,7 @@ function executePlannedSyncObjectFieldsPlain(
         pathToArray(fieldPath),
         exeContext.schemaCoordinateInErrors && schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
       );
-      results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+      results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
       continue;
     }
     if (typeof property === 'function') {
@@ -2512,7 +2517,7 @@ function executePlannedSyncObjectFieldsPlain(
           exeContext.schemaCoordinateInErrors &&
             schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
         );
-        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
         continue;
       }
       // Thenable before Error (Error-with-then / callable thenables must await).
@@ -2529,7 +2534,7 @@ function executePlannedSyncObjectFieldsPlain(
           exeContext.schemaCoordinateInErrors &&
             schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
         );
-        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
         continue;
       }
       if (methodIsPromise) {
@@ -2564,7 +2569,7 @@ function executePlannedSyncObjectFieldsPlain(
           exeContext.schemaCoordinateInErrors &&
             schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
         );
-        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
         continue;
       }
       if (methodReturnedError) {
@@ -2575,7 +2580,7 @@ function executePlannedSyncObjectFieldsPlain(
           exeContext.schemaCoordinateInErrors &&
             schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
         );
-        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
         continue;
       }
       // Negative thenable classification already done — skip shared re-probe
@@ -2588,7 +2593,7 @@ function executePlannedSyncObjectFieldsPlain(
         pathToArray(fieldPath),
         exeContext.schemaCoordinateInErrors && schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
       );
-      results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+      results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
       continue;
     } else {
       // Non-method property: classify thenables once at the field boundary.
@@ -2606,7 +2611,7 @@ function executePlannedSyncObjectFieldsPlain(
             exeContext.schemaCoordinateInErrors &&
               schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
           );
-          results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+          results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
           continue;
         }
       }
@@ -2697,7 +2702,7 @@ function executePlannedSyncObjectFieldsPlain(
             exeContext.schemaCoordinateInErrors &&
               schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
           );
-          results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+          results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
           continue;
         }
         if (typeof serialized === 'object' && isPromise(serialized)) {
@@ -2725,7 +2730,7 @@ function executePlannedSyncObjectFieldsPlain(
           exeContext.schemaCoordinateInErrors &&
             schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
         );
-        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
       }
       continue;
     }
@@ -2798,7 +2803,7 @@ function executePlannedSyncObjectFieldsPlain(
             exeContext.schemaCoordinateInErrors &&
               schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
           );
-          results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+          results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
           continue;
         }
       }
@@ -2823,7 +2828,7 @@ function executePlannedSyncObjectFieldsPlain(
             exeContext.schemaCoordinateInErrors &&
               schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
           );
-          results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+          results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
           continue;
         }
       }
@@ -3477,7 +3482,7 @@ function completePlannedObjectListValuePhaseB(
           itemPath,
           exeContext.schemaCoordinateInErrors && getInfo(),
         );
-        completedResults[itemIndex] = handleFieldError(error, itemType!, exeContext.errors);
+        completedResults[itemIndex] = handleFieldError(error, itemType!, exeContext.errors, exeContext.errorPropagation);
       };
     }
     if (trackAsync == null) {
@@ -4054,7 +4059,7 @@ function executeLeafListFieldWithLocalRunner(
             exeContext.schemaCoordinateInErrors &&
               schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
           );
-          writeField(handleFieldError(error, fieldPlan.returnType, exeContext.errors));
+          writeField(handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation));
           filterSubsequentPayloads(exeContext, fieldPath, undefined);
           runner?.forceSettle();
           return fieldValue;
@@ -4195,11 +4200,12 @@ function executePlannedLeafListField(
                   locate,
                   fieldPlan.returnType,
                   errors,
-                );
+      exeContext.errorPropagation);
               }
             },
             rawError =>
-              handleThinObjectListResolverError(rawError, locate, fieldPlan.returnType, errors),
+              handleThinObjectListResolverError(rawError, locate, fieldPlan.returnType, errors,
+      exeContext.errorPropagation),
           );
         }
       } else if (property instanceof Error) {
@@ -4247,11 +4253,12 @@ function executePlannedLeafListField(
               locate,
               fieldPlan.returnType,
               errors,
-            );
+      exeContext.errorPropagation);
           }
         },
         rawError =>
-          handleThinObjectListResolverError(rawError, locate, fieldPlan.returnType, errors),
+          handleThinObjectListResolverError(rawError, locate, fieldPlan.returnType, errors,
+      exeContext.errorPropagation),
       );
     }
     return completePlannedLeafListValue(
@@ -4268,7 +4275,8 @@ function executePlannedLeafListField(
     // field's return type so nullable lists become null (same as executeField).
     // Unwrap nonempty AggregateError so CRITICAL_ERROR constituents propagate
     // (match executeField / thin object-list).
-    return handleThinObjectListResolverError(rawError, locate, fieldPlan.returnType, errors);
+    return handleThinObjectListResolverError(rawError, locate, fieldPlan.returnType, errors,
+      exeContext.errorPropagation);
   }
 }
 /**
@@ -4460,9 +4468,9 @@ function completePlannedLeafListValue(
           );
           filterSubsequentPayloads(exeContext, itemPath, undefined);
           try {
-            completedResults[i] = handleFieldError(error, itemType, errors);
+            completedResults[i] = handleFieldError(error, itemType, errors, exeContext.errorPropagation);
           } catch (bubble) {
-            writeField(handleFieldError(bubble as GraphQLError, returnType, errors));
+            writeField(handleFieldError(bubble as GraphQLError, returnType, errors, exeContext.errorPropagation));
             return null;
           }
         }
@@ -4506,7 +4514,7 @@ function completePlannedLeafListValue(
     );
     filterSubsequentPayloads(exeContext, itemPath, undefined);
     // Non-null item failure nulls the whole list field (field return type).
-    listBubbled = handleFieldError(error, returnType, errors);
+    listBubbled = handleFieldError(error, returnType, errors, exeContext.errorPropagation);
     writeField(listBubbled);
     // Fail-fast: remaining item promises must not keep the field-local runner
     // busy (classic Promise.all rejects the aggregate and does not wait).
@@ -4813,7 +4821,7 @@ function handlePlannedLeafListItemError(
     coordinateInfo,
   );
   // NonNull item types throw here — caller catches and nulls the list field.
-  const handled = handleFieldError(error, itemType, errors);
+  const handled = handleFieldError(error, itemType, errors, exeContext.errorPropagation);
   filterSubsequentPayloads(exeContext, itemPath, undefined);
   return handled;
 }
@@ -4992,7 +5000,7 @@ function completeNestedPlainWithNonNullBoundary(
       pathToArray(childPath),
       exeContext.schemaCoordinateInErrors && schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
     );
-    results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+    results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
     return NESTED_BOUNDARY_NULL;
   }
 }
@@ -5032,7 +5040,7 @@ function finishThinNestedPlainWithBoundary(
       pathToArray(childPath),
       exeContext.schemaCoordinateInErrors && schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
     );
-    results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+    results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
     return NESTED_BOUNDARY_NULL;
   }
 }
@@ -5191,7 +5199,7 @@ function executeFieldClassic(
               exeContext.schemaCoordinateInErrors &&
                 (info ?? schemaCoordinateInfo(fieldDef, parentType)),
             );
-            handled = handleFieldError(error, returnType, errors);
+            handled = handleFieldError(error, returnType, errors, exeContext.errorPropagation);
             filterSubsequentPayloads(exeContext, path, asyncPayloadRecord);
           }
           return handled;
@@ -5204,7 +5212,7 @@ function executeFieldClassic(
           exeContext.schemaCoordinateInErrors &&
             (info ?? schemaCoordinateInfo(fieldDef, parentType)),
         );
-        const handledError = handleFieldError(error, returnType, errors);
+        const handledError = handleFieldError(error, returnType, errors, exeContext.errorPropagation);
         filterSubsequentPayloads(exeContext, path, asyncPayloadRecord);
         return handledError;
       });
@@ -5224,7 +5232,7 @@ function executeFieldClassic(
           exeContext.schemaCoordinateInErrors &&
             (info ?? schemaCoordinateInfo(fieldDef, parentType)),
         );
-        handled = handleFieldError(error, returnType, errors);
+        handled = handleFieldError(error, returnType, errors, exeContext.errorPropagation);
         filterSubsequentPayloads(exeContext, path, asyncPayloadRecord);
       }
       return handled;
@@ -5236,7 +5244,7 @@ function executeFieldClassic(
       pathToArray(path),
       exeContext.schemaCoordinateInErrors && (info ?? schemaCoordinateInfo(fieldDef, parentType)),
     );
-    const handledError = handleFieldError(error, returnType, errors);
+    const handledError = handleFieldError(error, returnType, errors, exeContext.errorPropagation);
     filterSubsequentPayloads(exeContext, path, asyncPayloadRecord);
     return handledError;
   }
@@ -5523,7 +5531,7 @@ function executeField(
               exeContext.schemaCoordinateInErrors &&
                 (info ?? schemaCoordinateInfo(fieldDef, parentType)),
             );
-            result = handleFieldError(error, returnType, errors);
+            result = handleFieldError(error, returnType, errors, exeContext.errorPropagation);
             filterSubsequentPayloads(exeContext, path, asyncPayloadRecord);
           }
           return result;
@@ -5536,7 +5544,12 @@ function executeField(
           exeContext.schemaCoordinateInErrors &&
             (info ?? schemaCoordinateInfo(fieldDef, parentType)),
         );
-        const handledError = handleFieldError(error, returnType, errors);
+        const handledError = handleFieldError(
+          error,
+          returnType,
+          errors,
+          exeContext.errorPropagation,
+        );
         filterSubsequentPayloads(exeContext, path, asyncPayloadRecord);
         return handledError;
       });
@@ -5557,7 +5570,7 @@ function executeField(
           exeContext.schemaCoordinateInErrors &&
             (info ?? schemaCoordinateInfo(fieldDef, parentType)),
         );
-        result = handleFieldError(error, returnType, errors);
+        result = handleFieldError(error, returnType, errors, exeContext.errorPropagation);
         filterSubsequentPayloads(exeContext, path, asyncPayloadRecord);
       }
       return result;
@@ -5569,7 +5582,7 @@ function executeField(
       pathToArray(path),
       exeContext.schemaCoordinateInErrors && (info ?? schemaCoordinateInfo(fieldDef, parentType)),
     );
-    const handledError = handleFieldError(error, returnType, errors);
+    const handledError = handleFieldError(error, returnType, errors, exeContext.errorPropagation);
     filterSubsequentPayloads(exeContext, path, asyncPayloadRecord);
     return handledError;
   }
@@ -5642,10 +5655,11 @@ function handleFieldError(
   error: GraphQLError,
   returnType: GraphQLOutputType,
   errors: Array<GraphQLError>,
+  errorPropagation: boolean,
 ): null {
   // If the field type is non-nullable, then it is resolved without any
   // protection from errors, however it still properly locates the error.
-  if (isNonNullType(returnType)) {
+  if (errorPropagation && isNonNullType(returnType)) {
     throw error;
   }
 
@@ -5962,7 +5976,7 @@ async function completeAsyncIteratorValue(
         pathToArray(itemPath),
         exeContext.schemaCoordinateInErrors && info,
       );
-      completedResults.push(handleFieldError(error, itemType, errors));
+      completedResults.push(handleFieldError(error, itemType, errors, exeContext.errorPropagation));
       break;
     }
 
@@ -6274,7 +6288,12 @@ function completeListItemValue(
             completedItemPath,
             exeContext.schemaCoordinateInErrors && info,
           );
-          const handledError = handleFieldError(error, itemType, errors);
+          const handledError = handleFieldError(
+            error,
+            itemType,
+            errors,
+            exeContext.errorPropagation,
+          );
           filterSubsequentPayloads(exeContext, completedItemPath, asyncPayloadRecord);
           return handledError;
         }),
@@ -6292,7 +6311,7 @@ function completeListItemValue(
       itemPath,
       exeContext.schemaCoordinateInErrors && info,
     );
-    const handledError = handleFieldError(error, itemType, errors);
+    const handledError = handleFieldError(error, itemType, errors, exeContext.errorPropagation);
     filterSubsequentPayloads(exeContext, itemPath, asyncPayloadRecord);
     completedResults.push(handledError);
   }
@@ -6662,7 +6681,7 @@ function finishThinObjectPartial(
                   exeContext.schemaCoordinateInErrors &&
                     schemaCoordinateInfo(leaf.fieldDef, leaf.parentType),
                 );
-                handled = handleFieldError(error, leaf.returnType, exeContext.errors);
+                handled = handleFieldError(error, leaf.returnType, exeContext.errors, exeContext.errorPropagation);
               }
               partial.results[responseName] = handled;
               return;
@@ -6812,7 +6831,7 @@ function executePlannedSyncObjectFieldsPreCR(
         pathToArray(fieldPath),
         exeContext.schemaCoordinateInErrors && schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
       );
-      results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+      results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
       recordedGetterError = true;
       n++;
       continue;
@@ -6846,7 +6865,7 @@ function executePlannedSyncObjectFieldsPreCR(
           exeContext.schemaCoordinateInErrors &&
             schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
         );
-        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
         recordedGetterError = true;
         n++;
         continue;
@@ -6863,7 +6882,7 @@ function executePlannedSyncObjectFieldsPreCR(
           exeContext.schemaCoordinateInErrors &&
             schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
         );
-        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
         recordedGetterError = true;
         n++;
         continue;
@@ -6898,7 +6917,7 @@ function executePlannedSyncObjectFieldsPreCR(
           exeContext.schemaCoordinateInErrors &&
             schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
         );
-        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
         recordedGetterError = true;
         n++;
         continue;
@@ -6911,7 +6930,7 @@ function executePlannedSyncObjectFieldsPreCR(
           exeContext.schemaCoordinateInErrors &&
             schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
         );
-        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
         recordedGetterError = true;
         n++;
         continue;
@@ -6925,7 +6944,7 @@ function executePlannedSyncObjectFieldsPreCR(
         pathToArray(fieldPath),
         exeContext.schemaCoordinateInErrors && schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
       );
-      results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+      results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
       recordedGetterError = true;
       n++;
       continue;
@@ -6944,7 +6963,7 @@ function executePlannedSyncObjectFieldsPreCR(
             exeContext.schemaCoordinateInErrors &&
               schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
           );
-          results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+          results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
           recordedGetterError = true;
           n++;
           continue;
@@ -7042,7 +7061,7 @@ function executePlannedSyncObjectFieldsPreCR(
             exeContext.schemaCoordinateInErrors &&
               schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
           );
-          results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+          results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
           recordedGetterError = true;
           n++;
           continue;
@@ -7075,7 +7094,7 @@ function executePlannedSyncObjectFieldsPreCR(
           exeContext.schemaCoordinateInErrors &&
             schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
         );
-        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
         recordedGetterError = true;
         n++;
       }
@@ -7155,7 +7174,7 @@ function executePlannedSyncObjectFieldsPreCR(
             exeContext.schemaCoordinateInErrors &&
               schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
           );
-          results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+          results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
           recordedGetterError = true;
           n++;
           continue;
@@ -7186,7 +7205,7 @@ function executePlannedSyncObjectFieldsPreCR(
             exeContext.schemaCoordinateInErrors &&
               schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
           );
-          results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+          results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
           n++;
           continue;
         }
@@ -7215,7 +7234,7 @@ function executePlannedSyncObjectFieldsPreCR(
             exeContext.schemaCoordinateInErrors &&
               schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
           );
-          results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+          results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
           recordedGetterError = true;
           n++;
           continue;
@@ -7348,7 +7367,7 @@ function tryExecutePlannedSyncObjectFieldsFast(
             exeContext.schemaCoordinateInErrors &&
               schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
           );
-          handled = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+          handled = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
         }
         results[responseName] = handled;
       } else {
@@ -7359,7 +7378,7 @@ function tryExecutePlannedSyncObjectFieldsFast(
           exeContext.schemaCoordinateInErrors &&
             schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
         );
-        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
       }
       recordedGetterError = true;
       continue;
@@ -7373,7 +7392,7 @@ function tryExecutePlannedSyncObjectFieldsFast(
         pathToArray(fieldPath),
         exeContext.schemaCoordinateInErrors && schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
       );
-      results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+      results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
       recordedGetterError = true;
       continue;
     }
@@ -7406,7 +7425,7 @@ function tryExecutePlannedSyncObjectFieldsFast(
           exeContext.schemaCoordinateInErrors &&
             schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
         );
-        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
         recordedGetterError = true;
         continue;
       }
@@ -7420,7 +7439,7 @@ function tryExecutePlannedSyncObjectFieldsFast(
           exeContext.schemaCoordinateInErrors &&
             schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
         );
-        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
         recordedGetterError = true;
         continue;
       }
@@ -7436,7 +7455,7 @@ function tryExecutePlannedSyncObjectFieldsFast(
           exeContext.schemaCoordinateInErrors &&
             schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
         );
-        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
         recordedGetterError = true;
         continue;
       }
@@ -7471,7 +7490,7 @@ function tryExecutePlannedSyncObjectFieldsFast(
           exeContext.schemaCoordinateInErrors &&
             schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
         );
-        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
         recordedGetterError = true;
         continue;
       }
@@ -7483,7 +7502,7 @@ function tryExecutePlannedSyncObjectFieldsFast(
           exeContext.schemaCoordinateInErrors &&
             schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
         );
-        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
         recordedGetterError = true;
         continue;
       }
@@ -7503,7 +7522,7 @@ function tryExecutePlannedSyncObjectFieldsFast(
             exeContext.schemaCoordinateInErrors &&
               schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
           );
-          results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+          results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
           recordedGetterError = true;
           continue;
         }
@@ -7597,7 +7616,7 @@ function tryExecutePlannedSyncObjectFieldsFast(
             exeContext.schemaCoordinateInErrors &&
               schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
           );
-          results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+          results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
           recordedGetterError = true;
           continue;
         }
@@ -7627,7 +7646,7 @@ function tryExecutePlannedSyncObjectFieldsFast(
           exeContext.schemaCoordinateInErrors &&
             schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
         );
-        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
         recordedGetterError = true;
       }
       continue;
@@ -7702,7 +7721,7 @@ function tryExecutePlannedSyncObjectFieldsFast(
             exeContext.schemaCoordinateInErrors &&
               schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
           );
-          results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+          results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
           recordedGetterError = true;
           continue;
         }
@@ -7728,7 +7747,7 @@ function tryExecutePlannedSyncObjectFieldsFast(
             exeContext.schemaCoordinateInErrors &&
               schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
           );
-          results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+          results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
           continue;
         }
       }
@@ -7756,7 +7775,7 @@ function tryExecutePlannedSyncObjectFieldsFast(
             exeContext.schemaCoordinateInErrors &&
               schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
           );
-          results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+          results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
           recordedGetterError = true;
           continue;
         }
@@ -7987,7 +8006,7 @@ function executePlannedSyncObjectFieldsFrom(
           exeContext.schemaCoordinateInErrors &&
             schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
         );
-        handled = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+        handled = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
       }
       results[responseName] = handled;
       return;
@@ -7998,7 +8017,7 @@ function executePlannedSyncObjectFieldsFrom(
       pathToArray(fieldPath),
       exeContext.schemaCoordinateInErrors && schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
     );
-    results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+    results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
   };
 
   for (let index = startIndex; index < plannedExecutions.length; index++) {
@@ -8029,7 +8048,7 @@ function executePlannedSyncObjectFieldsFrom(
             exeContext.schemaCoordinateInErrors &&
               schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
           );
-          handled = handleFieldError(error, fieldPlan.returnType, errors);
+          handled = handleFieldError(error, fieldPlan.returnType, errors, exeContext.errorPropagation);
         }
         results[responseName] = handled;
       } else {
@@ -8040,7 +8059,7 @@ function executePlannedSyncObjectFieldsFrom(
           exeContext.schemaCoordinateInErrors &&
             schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
         );
-        results[responseName] = handleFieldError(error, fieldPlan.returnType, errors);
+        results[responseName] = handleFieldError(error, fieldPlan.returnType, errors, exeContext.errorPropagation);
       }
       recordedGetterError = true;
       // Match classic field loops: honor abort before reading the next sibling.
@@ -8288,7 +8307,7 @@ function executePlannedSyncObjectFieldsFrom(
           exeContext.schemaCoordinateInErrors &&
             schemaCoordinateInfo(fieldPlan.fieldDef, parentType),
         );
-        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors);
+        results[responseName] = handleFieldError(error, fieldPlan.returnType, exeContext.errors, exeContext.errorPropagation);
       };
       // Live isTypeOf after compile: classic-complete the already-read value
       // (do not re-read a one-shot parent getter).
@@ -8748,7 +8767,12 @@ function executeStreamField(
             pathToArray(itemPath),
             exeContext.schemaCoordinateInErrors && info,
           );
-          const handledError = handleFieldError(error, itemType, asyncPayloadRecord.errors);
+          const handledError = handleFieldError(
+            error,
+            itemType,
+            asyncPayloadRecord.errors,
+            exeContext.errorPropagation,
+          );
           filterSubsequentPayloads(exeContext, itemPath, asyncPayloadRecord);
           return handledError;
         });
@@ -8761,7 +8785,12 @@ function executeStreamField(
         pathToArray(itemPath),
         exeContext.schemaCoordinateInErrors && info,
       );
-      completedItem = handleFieldError(error, itemType, asyncPayloadRecord.errors);
+      completedItem = handleFieldError(
+        error,
+        itemType,
+        asyncPayloadRecord.errors,
+        exeContext.errorPropagation,
+      );
       filterSubsequentPayloads(exeContext, itemPath, asyncPayloadRecord);
     }
   } catch (error) {
@@ -8814,7 +8843,19 @@ async function executeStreamIteratorItem(
       pathToArray(itemPath),
       exeContext.schemaCoordinateInErrors && info,
     );
-    const value = handleFieldError(error, itemType, asyncPayloadRecord.errors);
+    const value = handleFieldError(
+      error,
+      itemType,
+      asyncPayloadRecord.errors,
+      exeContext.errorPropagation,
+    );
+    // Propagation would close the iterator in executeStreamIterator; keep doing so for
+    // non-null items when the directive stops propagation.
+    if (isNonNullType(itemType) && iterator.return) {
+      iterator.return().catch(() => {
+        // ignore errors
+      });
+    }
     // Mark the group complete without isCompletedIterator, so the error item
     // is still published. Don't continue if iterator throws.
     if (asyncPayloadRecord.streamGroup) {
@@ -8842,7 +8883,12 @@ async function executeStreamIteratorItem(
           pathToArray(itemPath),
           exeContext.schemaCoordinateInErrors && info,
         );
-        const handledError = handleFieldError(error, itemType, asyncPayloadRecord.errors);
+        const handledError = handleFieldError(
+          error,
+          itemType,
+          asyncPayloadRecord.errors,
+          exeContext.errorPropagation,
+        );
         filterSubsequentPayloads(exeContext, itemPath, asyncPayloadRecord);
         return handledError;
       });
@@ -8855,7 +8901,12 @@ async function executeStreamIteratorItem(
       pathToArray(itemPath),
       exeContext.schemaCoordinateInErrors && info,
     );
-    const value = handleFieldError(error, itemType, asyncPayloadRecord.errors);
+    const value = handleFieldError(
+      error,
+      itemType,
+      asyncPayloadRecord.errors,
+      exeContext.errorPropagation,
+    );
     filterSubsequentPayloads(exeContext, itemPath, asyncPayloadRecord);
     return { done: false, value };
   }
