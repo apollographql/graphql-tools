@@ -88,6 +88,16 @@ function resolveRelevantMappings<Resolvers extends Record<string, any> = Record<
   return mappings;
 }
 
+function cloneContainer<T>(container: T): T {
+  if (container == null) {
+    return {} as T;
+  }
+  // Copy own enumerable properties while keeping the prototype chain, so
+  // resolvers inherited through prototypes (which the `for...in` loops above
+  // enumerate) remain reachable on the composed copy.
+  return Object.assign(Object.create(Object.getPrototypeOf(container)), container);
+}
+
 /**
  * Wraps the resolvers object with the resolvers composition objects.
  * Implemented as a simple and basic middleware mechanism.
@@ -123,7 +133,7 @@ export function composeResolvers<Resolvers extends Record<string, any>>(
     }
   }
 
-  const composedResolvers: Record<string, any> = { ...resolvers };
+  const composedResolvers: Record<string, any> = cloneContainer(resolvers);
   const ownedContainers = new WeakSet<object>();
   for (const path in mappingResult) {
     const fns = chainFunctions([...asArray(mappingResult[path]), () => _.get(resolvers, path)]);
@@ -133,7 +143,7 @@ export function composeResolvers<Resolvers extends Record<string, any>>(
     for (const part of pathParts.slice(0, -1)) {
       const container = target[part];
       if (!ownedContainers.has(container)) {
-        target[part] = { ...container };
+        target[part] = cloneContainer(container);
         ownedContainers.add(target[part]);
       }
       target = target[part];

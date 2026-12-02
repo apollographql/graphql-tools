@@ -90,6 +90,29 @@ describe('Resolvers composition', () => {
     expect(resolvers.Query.bar.subscribe).toBe(subscribe);
   });
 
+  it('should preserve inherited resolver fields when composing a container', async () => {
+    const inherited = () => 'inherited';
+    const queryContainer = Object.create({ inherited });
+    queryContainer.foo = () => 'foo';
+
+    const mutationContainer = { baz: () => 'baz' };
+    // The root resolvers object also inherits a type container.
+    const resolvers = Object.create({ Mutation: mutationContainer });
+    resolvers.Query = queryContainer;
+
+    const resolversComposition = {
+      'Query.foo': [(next: any) => (...args: any[]) => `[${next(...args)}]`],
+      'Mutation.baz': [(next: any) => (...args: any[]) => `{${next(...args)}}`],
+    };
+
+    const composedResolvers = composeResolvers(resolvers, resolversComposition);
+
+    expect(await composedResolvers.Query.foo()).toBe('[foo]');
+    expect(await composedResolvers.Query.inherited()).toBe('inherited');
+    expect(await composedResolvers.Mutation.baz()).toBe('{baz}');
+    expect(composedResolvers.Mutation).not.toBe(mutationContainer);
+  });
+
   it('should compose regular resolvers', async () => {
     const getFoo = () => 'FOO';
     const typeDefs = gql`
