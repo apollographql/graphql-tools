@@ -20,6 +20,99 @@ function createAsyncIterator<T>(array: T[]): AsyncIterator<T, T, T> {
 }
 
 describe('Resolvers composition', () => {
+  it('should compose resolvers without mutating the original resolvers', async () => {
+    const queryResolver = () => 'FOO';
+    const resolve = () => 'BAR';
+    const subscribe = () => createAsyncIterator([1, 2]);
+    const resolvers = {
+      Query: {
+        foo: queryResolver,
+        bar: { resolve },
+      },
+      Subscription: {
+        foo: { subscribe },
+      },
+    };
+    const resolversComposition = {
+      '*.*':
+        (next: any) =>
+        (...args: any[]) =>
+          next(...args),
+    };
+
+    const composedResolvers = composeResolvers(resolvers, resolversComposition);
+
+    expect(composedResolvers).not.toBe(resolvers);
+    expect(composedResolvers.Query).not.toBe(resolvers.Query);
+    expect(composedResolvers.Query.foo).not.toBe(queryResolver);
+    expect(composedResolvers.Query.bar).not.toBe(resolvers.Query.bar);
+    expect(composedResolvers.Query.bar.resolve).not.toBe(resolve);
+    expect(composedResolvers.Subscription.foo.subscribe).not.toBe(subscribe);
+    expect(resolvers.Query.foo).toBe(queryResolver);
+    expect(resolvers.Query.bar.resolve).toBe(resolve);
+    expect(resolvers.Subscription.foo.subscribe).toBe(subscribe);
+
+    expect(await composedResolvers.Query.foo()).toBe('FOO');
+    expect(composedResolvers.Query.bar.resolve()).toBe('BAR');
+    expect((await composedResolvers.Subscription.foo.subscribe().next()).value).toBe(1);
+  });
+
+  it('should preserve wrappers across fields sharing resolver containers', async () => {
+    const queryResolver = () => 'foo';
+    const resolve = () => 'bar';
+    const subscribe = () => 'baz';
+    const resolvers = {
+      Query: {
+        foo: queryResolver,
+        bar: { resolve, subscribe },
+      },
+    };
+    const resolversComposition = {
+      'Query.*': [
+        (next: any) =>
+          (...args: any[]) =>
+            `[${next(...args)}]`,
+        (next: any) =>
+          (...args: any[]) =>
+            `(${next(...args)})`,
+      ],
+    };
+
+    const composedResolvers = composeResolvers(resolvers, resolversComposition);
+
+    expect(composedResolvers.Query).not.toBe(resolvers.Query);
+    expect(composedResolvers.Query.bar).not.toBe(resolvers.Query.bar);
+    expect(await composedResolvers.Query.foo()).toBe('[(foo)]');
+    expect(await composedResolvers.Query.bar.resolve()).toBe('[(bar)]');
+    expect(await composedResolvers.Query.bar.subscribe()).toBe('[(baz)]');
+    expect(resolvers.Query.foo).toBe(queryResolver);
+    expect(resolvers.Query.bar.resolve).toBe(resolve);
+    expect(resolvers.Query.bar.subscribe).toBe(subscribe);
+  });
+
+  it('should preserve inherited resolver fields when composing a container', async () => {
+    const inherited = () => 'inherited';
+    const queryContainer = Object.create({ inherited });
+    queryContainer.foo = () => 'foo';
+
+    const mutationContainer = { baz: () => 'baz' };
+    // The root resolvers object also inherits a type container.
+    const resolvers = Object.create({ Mutation: mutationContainer });
+    resolvers.Query = queryContainer;
+
+    const resolversComposition = {
+      'Query.foo': [(next: any) => (...args: any[]) => `[${next(...args)}]`],
+      'Mutation.baz': [(next: any) => (...args: any[]) => `{${next(...args)}}`],
+    };
+
+    const composedResolvers = composeResolvers(resolvers, resolversComposition);
+
+    expect(await composedResolvers.Query.foo()).toBe('[foo]');
+    expect(await composedResolvers.Query.inherited()).toBe('inherited');
+    expect(await composedResolvers.Mutation.baz()).toBe('{baz}');
+    expect(composedResolvers.Mutation).not.toBe(mutationContainer);
+  });
+
   it('should compose regular resolvers', async () => {
     const getFoo = () => 'FOO';
     const typeDefs = gql`
