@@ -76,7 +76,7 @@
     "graphql-sse": "2.6.4",
     "graphql-upload": "18.0.3",
     "graphql-yoga": "6.1.1",
-    "puppeteer": "25.19.0",
+    "puppeteer": "26.0.0",
     "subscriptions-transport-ws": "0.11.0",
     "webpack": "5.113.0"
   },
