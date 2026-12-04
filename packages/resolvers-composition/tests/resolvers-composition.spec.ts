@@ -101,8 +101,16 @@ describe('Resolvers composition', () => {
     resolvers.Query = queryContainer;
 
     const resolversComposition = {
-      'Query.foo': [(next: any) => (...args: any[]) => `[${next(...args)}]`],
-      'Mutation.baz': [(next: any) => (...args: any[]) => `{${next(...args)}}`],
+      'Query.foo': [
+        (next: any) =>
+          (...args: any[]) =>
+            `[${next(...args)}]`,
+      ],
+      'Mutation.baz': [
+        (next: any) =>
+          (...args: any[]) =>
+            `{${next(...args)}}`,
+      ],
     };
 
     const composedResolvers = composeResolvers(resolvers, resolversComposition);
