@@ -60,10 +60,10 @@
   "devDependencies": {
     "@astrojs/compiler": "4.0.0",
     "@types/babel__traverse": "7.28.0",
-    "@vue/compiler-sfc": "3.5.46",
+    "@vue/compiler-sfc": "3.5.47",
     "astrojs-compiler-sync": "1.1.1",
     "content-tag": "4.3.0",
-    "svelte": "5.59.2",
+    "svelte": "5.60.2",
     "svelte2tsx": "0.7.64"
   },
   "publishConfig": {

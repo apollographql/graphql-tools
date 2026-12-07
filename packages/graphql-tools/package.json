@@ -54,7 +54,7 @@
     "tslib": "^2.4.0"
   },
   "optionalDependencies": {
-    "@apollo/client": "~4.3.8"
+    "@apollo/client": "~4.3.9"
   },
   "publishConfig": {
     "directory": "dist",
