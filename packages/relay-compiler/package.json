@@ -19,7 +19,7 @@
     "graphql": "*"
   },
   "dependencies": {
-    "@babel/runtime": "^8.1.0",
+    "@babel/runtime": "^8.1.5",
     "immutable": "^5.2.1",
     "invariant": "^2.2.4"
   },
