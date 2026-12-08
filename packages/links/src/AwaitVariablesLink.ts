@@ -16,6 +16,10 @@ function getFinalPromise(object: any) {
       if (Array.isArray(resolvedObject)) {
         return Promise.all(resolvedObject.map(o => getFinalPromise(o)));
       } else if (typeof resolvedObject === 'object') {
+        // graphql-upload Upload wrapper (GraphQL 17 stitch wire/sources keep this shape)
+        if (resolvedObject != null && 'promise' in resolvedObject) {
+          return getFinalPromise(resolvedObject.promise);
+        }
         if (resolvedObject?.createReadStream != null) {
           const readable: Readable = resolvedObject.createReadStream();
           return readable

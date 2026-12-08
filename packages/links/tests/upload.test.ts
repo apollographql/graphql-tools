@@ -167,4 +167,41 @@ describeIf(!globalThis.Bun)('graphql upload', () => {
       },
     });
   });
+
+  test('awaits graphql-upload Upload.promise wire values before multipart', async () => {
+    // Stitch backbone on GraphQL 17 forwards sources[].value (the Upload wrapper)
+    // rather than the coerced Promise/FileUpload. AwaitVariablesLink must unwrap
+    // `.promise` so UploadHttpLink still builds multipart FormData.
+    const executor = linkToExecutor(
+      createServerHttpLink({
+        uri: `http://localhost:${remotePort.toString()}`,
+      }),
+    );
+
+    const uploadWire = {
+      promise: Promise.resolve({
+        filename: 'wire.txt',
+        mimetype: 'text/plain',
+        encoding: 'utf-8',
+        createReadStream: () => Readable.from([Buffer.from('from-wire')]),
+      }),
+    };
+
+    const result = await executor({
+      document: parse(/* GraphQL */ `
+        mutation upload($file: Upload!) {
+          upload(file: $file)
+        }
+      `),
+      variables: {
+        file: uploadWire,
+      },
+    });
+
+    expect(result).toEqual({
+      data: {
+        upload: 'from-wire',
+      },
+    });
+  });
 });
