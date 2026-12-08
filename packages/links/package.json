@@ -58,7 +58,7 @@
     "tslib": "^2.4.0"
   },
   "devDependencies": {
-    "@apollo/client": "4.3.8",
+    "@apollo/client": "4.3.9",
     "@graphql-tools/stitch": "^11.0.0",
     "@types/apollo-upload-client": "19.0.0",
     "@types/node-fetch": "^2",
