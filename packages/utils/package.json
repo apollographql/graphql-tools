@@ -42,7 +42,7 @@
     "tslib": "^2.4.0"
   },
   "devDependencies": {
-    "@graphql-tools/stitch": "^11.0.0",
+    "@graphql-tools/stitch": "^12.0.0",
     "@types/dateformat": "5.0.3",
     "dateformat": "5.0.5",
     "graphql-scalars": "2.0.1"

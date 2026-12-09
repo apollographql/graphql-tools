@@ -70,7 +70,7 @@
     "@eslint/compat": "2.1.1",
     "@eslint/eslintrc": "3.3.7",
     "@eslint/js": "10.0.1",
-    "@graphql-tools/delegate": "13.0.0",
+    "@graphql-tools/delegate": "14.0.1",
     "@n1ru4l/in-memory-live-query-store": "0.11.0",
     "@theguild/prettier-config": "3.0.1",
     "@theguild/remark-mermaid": "0.3.0",
@@ -115,7 +115,7 @@
     "wonka": "6.3.6"
   },
   "overrides": {
-    "@graphql-tools/delegate": "13.0.0",
+    "@graphql-tools/delegate": "14.0.1",
     "@xmldom/xmldom": "0.9.12",
     "cookie": "2.0.2",
     "esbuild": "0.28.1",

@@ -55,7 +55,7 @@
     "tslib": "^2.4.0"
   },
   "devDependencies": {
-    "@graphql-tools/stitch": "^11.0.0"
+    "@graphql-tools/stitch": "^12.0.0"
   },
   "publishConfig": {
     "directory": "dist",
