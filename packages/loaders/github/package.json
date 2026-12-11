@@ -51,7 +51,7 @@
     "graphql": "^16.0.0 || ^17.0.0"
   },
   "dependencies": {
-    "@graphql-tools/executor-http": "^4.0.0",
+    "@graphql-tools/executor-http": "^4.0.3",
     "@graphql-tools/graphql-tag-pluck": "^9.0.11",
     "@graphql-tools/utils": "^13.2.3",
     "@whatwg-node/fetch": "^0.12.0",

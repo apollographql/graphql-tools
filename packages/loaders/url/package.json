@@ -51,8 +51,8 @@
     "graphql": "^16.0.0 || ^17.0.0"
   },
   "dependencies": {
-    "@graphql-tools/executor-graphql-ws": "^4.0.0",
-    "@graphql-tools/executor-http": "^4.0.0",
+    "@graphql-tools/executor-graphql-ws": "^4.0.2",
+    "@graphql-tools/executor-http": "^4.0.3",
     "@graphql-tools/executor-legacy-ws": "^2.0.10",
     "@graphql-tools/utils": "^13.2.3",
     "@graphql-tools/wrap": "^12.0.0",
@@ -65,9 +65,9 @@
     "ws": "^8.23.0"
   },
   "devDependencies": {
-    "@envelop/core": "6.0.1",
-    "@envelop/live-query": "11.0.1",
-    "@graphql-yoga/plugin-defer-stream": "4.1.1",
+    "@envelop/core": "6.0.2",
+    "@envelop/live-query": "11.0.2",
+    "@graphql-yoga/plugin-defer-stream": "4.2.0",
     "@repeaterjs/repeater": "^3.0.0",
     "@types/express": "5.0.6",
     "@types/valid-url": "1.0.7",
@@ -75,7 +75,7 @@
     "express": "5.3.0",
     "graphql-sse": "2.6.4",
     "graphql-upload": "18.0.3",
-    "graphql-yoga": "6.1.1",
+    "graphql-yoga": "6.2.0",
     "puppeteer": "26.0.0",
     "subscriptions-transport-ws": "0.11.0",
     "webpack": "5.113.0"
