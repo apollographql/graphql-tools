@@ -57,7 +57,7 @@
   "devDependencies": {
     "@apollo/client": "4.3.9",
     "@apollo/subgraph": "^2.17.0",
-    "@babel/core": "8.1.5",
+    "@babel/core": "8.1.7",
     "@babel/plugin-transform-class-properties": "8.1.5",
     "@babel/plugin-transform-class-static-block": "8.1.5",
     "@babel/plugin-transform-explicit-resource-management": "8.1.5",
