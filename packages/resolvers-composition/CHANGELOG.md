@@ -1,5 +1,11 @@
 # @graphql-tools/resolvers-composition
 
+## 8.0.12
+
+### Patch Changes
+
+- [#8690](https://github.com/ardatan/graphql-tools/pull/8690) [`d8f2f3f`](https://github.com/ardatan/graphql-tools/commit/d8f2f3f58083916e3c05b1f127f4a350219bb801) Thanks [@abu-tahir-0](https://github.com/abu-tahir-0)! - `composeResolvers` now returns composed resolvers without modifying the caller's resolver object, allowing the original resolvers to be reused independently.
+
 ## 8.0.11
 
 ### Patch Changes

@@ -1,5 +1,11 @@
 # @graphql-tools/executor
 
+## 4.2.0
+
+### Minor Changes
+
+- [#8723](https://github.com/ardatan/graphql-tools/pull/8723) [`d09c4d6`](https://github.com/ardatan/graphql-tools/commit/d09c4d6c369003b206433cecb63b426dae260ca8) Thanks [@m-sanders](https://github.com/m-sanders)! - Support `@experimental_disableErrorPropagation`, as in graphql-js 17. When an operation carries the directive, a field error nulls only its own position, also on a non-null field. The schema must define the directive.
+
 ## 4.1.10
 
 ### Patch Changes
