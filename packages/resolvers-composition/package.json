@@ -1,6 +1,6 @@
 {
   "name": "@graphql-tools/resolvers-composition",
-  "version": "8.0.11",
+  "version": "8.0.12",
   "type": "module",
   "description": "Common package containing utils and types for GraphQL tools",
   "repository": {
