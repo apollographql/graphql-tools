@@ -202,6 +202,167 @@ describe('mergeDeep', () => {
     expect(mergeDeep([{ a: 'dsa' }, { a: 'dd', b: 1 }, undefined])).toEqual({ a: 'dd', b: 1 });
   });
 
+  it('correctly handles mixed sources when earlier arrays have different lengths', () => {
+    expect(mergeDeep([[1], [2, 3], undefined])).toStrictEqual([1, 2, 3]);
+    expect(mergeDeep([[1], [2, 3], 'last'])).toEqual('last');
+    expect(mergeDeep([[1], [2, 3], undefined], { respectArrayLength: true })).toStrictEqual([
+      1, 2, 3,
+    ]);
+  });
+
+  it('skips undefined sources after arrays of different lengths', () => {
+    expect(
+      mergeDeep([[1], [2, 3], [4, 5, 6], undefined], { respectArrayLength: true }),
+    ).toStrictEqual([1, 2, 3, 4, 5, 6]);
+  });
+
+  it('merges an object after a scalar output', () => {
+    expect(mergeDeep([[1], [2, 3], 'last', { a: 1 }])).toEqual({ a: 1 });
+  });
+
+  it.each([
+    { label: 'a scalar', previous: 'last', prototype: Object.prototype },
+    { label: 'an array', previous: [[1], [2, 3]], prototype: Array.prototype },
+    {
+      label: 'a function',
+      previous: function previousFn() {
+        return 'previous';
+      },
+      prototype: Function.prototype,
+    },
+  ])(
+    'preserves an isolated prototype when an object replaces $label output',
+    ({ previous, prototype }) => {
+      const methodName = 'mergeDeepPrototypeTest';
+      class Example {
+        own = 1;
+        [methodName]() {
+          return 'example';
+        }
+      }
+      const constructorDescriptor = Object.getOwnPropertyDescriptor(prototype, 'constructor')!;
+      const toStringDescriptor = Object.getOwnPropertyDescriptor(prototype, 'toString')!;
+
+      try {
+        const merged = mergeDeep([previous, new Example()], { respectPrototype: true });
+
+        expect(merged).toBeInstanceOf(Example);
+        expect(merged.own).toBe(1);
+        expect(merged[methodName]()).toBe('example');
+        expect(prototype).not.toHaveProperty(methodName);
+        expect(Object.getOwnPropertyDescriptor(prototype, 'constructor')).toEqual(
+          constructorDescriptor,
+        );
+        expect(Object.getOwnPropertyDescriptor(prototype, 'toString')).toEqual(toStringDescriptor);
+        if (typeof previous === 'function') {
+          expect(merged).not.toBe(previous);
+          expect((previous as any).own).toBeUndefined();
+        }
+      } finally {
+        delete (prototype as any)[methodName];
+        Object.defineProperty(prototype, 'constructor', constructorDescriptor);
+        Object.defineProperty(prototype, 'toString', toStringDescriptor);
+      }
+    },
+  );
+
+  it('does not pollute Function.prototype or mutate function when replaced by plain object with respectPrototype', () => {
+    const fnPrototype = Function.prototype;
+    const toStringDescriptor = Object.getOwnPropertyDescriptor(fnPrototype, 'toString')!;
+    const constructorDescriptor = Object.getOwnPropertyDescriptor(fnPrototype, 'constructor')!;
+    const prevFn: any = () => 'v1';
+
+    try {
+      const merged = mergeDeep([prevFn, { resolve: () => 'v2' }], { respectPrototype: true });
+      expect(merged).not.toBe(prevFn);
+      expect(typeof merged.resolve).toBe('function');
+      expect(merged.resolve()).toBe('v2');
+      expect(prevFn.resolve).toBeUndefined();
+      expect(Object.getOwnPropertyDescriptor(fnPrototype, 'toString')).toEqual(toStringDescriptor);
+      expect(Object.getOwnPropertyDescriptor(fnPrototype, 'constructor')).toEqual(
+        constructorDescriptor,
+      );
+    } finally {
+      Object.defineProperty(fnPrototype, 'toString', toStringDescriptor);
+      Object.defineProperty(fnPrototype, 'constructor', constructorDescriptor);
+    }
+  });
+
+  it('does not carry an earlier class prototype across a scalar or array reset', () => {
+    class ClassA {
+      a() {
+        return 'a';
+      }
+    }
+    class ClassB {
+      b() {
+        return 'b';
+      }
+    }
+
+    for (const reset of ['scalar', [1, 2]]) {
+      const merged = mergeDeep([new ClassA(), reset, new ClassB()], { respectPrototype: true });
+      expect(merged).toBeInstanceOf(ClassB);
+      expect(merged).not.toBeInstanceOf(ClassA);
+      expect(merged.b()).toBe('b');
+      expect(merged.a).toBeUndefined();
+    }
+  });
+
+  it('merges consecutive arrays after a non-array as a single run under respectArrayLength', () => {
+    expect(
+      mergeDeep(['first', [1], [2, 3], [4, 5, 6]], { respectArrayLength: true }),
+    ).toStrictEqual([1, 2, 3, 4, 5, 6]);
+    expect(
+      mergeDeep(['first', [1], undefined, [2, 3], [4, 5, 6]], { respectArrayLength: true }),
+    ).toStrictEqual([1, 2, 3, 4, 5, 6]);
+    expect(
+      mergeDeep(['first', [{ a: 1 }], undefined, [{ b: 2 }]], { respectArrayLength: true }),
+    ).toStrictEqual([{ a: 1, b: 2 }]);
+  });
+
+  it('handles null, falsy primitives, undefined-only, and objects in mixed sources', () => {
+    expect(mergeDeep([undefined, undefined])).toBeUndefined();
+    expect(mergeDeep([[1], [2, 3], null])).toBeNull();
+    expect(mergeDeep([[1], [2, 3], false])).toBe(false);
+    expect(mergeDeep([[1], [2, 3], 0])).toBe(0);
+    expect(mergeDeep([[1], [2, 3], ''])).toBe('');
+    expect(mergeDeep([[1], [2, 3], { a: 1 }])).toStrictEqual({ a: 1 });
+    expect(mergeDeep([[1], null, [2, 3]])).toStrictEqual([2, 3]);
+    expect(mergeDeep([undefined, [1, 2], undefined, [3, 4]])).toStrictEqual([1, 2, 3, 4]);
+    expect(
+      mergeDeep([undefined, [{ a: 1 }], undefined, [{ b: 2 }]], { respectArrayLength: true }),
+    ).toStrictEqual([{ a: 1, b: 2 }]);
+  });
+
+  it('preserves sparse array holes when paired only with undefined and merges holes under respectArrayLength', () => {
+    const sparse = new Array<number>(3);
+    sparse[0] = 1;
+    sparse[2] = 3;
+    const singleResult = mergeDeep([sparse, undefined]);
+    expect(singleResult).toHaveLength(3);
+    expect(1 in singleResult).toBe(false);
+
+    expect(mergeDeep([sparse, [4, 5, 6]], { respectArrayLength: true })).toStrictEqual([4, 5, 6]);
+  });
+
+  it('does not mutate input arrays, functions, or nested objects when merging', () => {
+    const arr: any = [1, 2];
+    expect(mergeDeep([arr, { a: 1 }])).toStrictEqual({ a: 1 });
+    expect(arr.a).toBeUndefined();
+
+    const fn: any = () => 'fn';
+    expect(mergeDeep([fn, { a: 1 }])).toStrictEqual({ a: 1 });
+    expect(fn.a).toBeUndefined();
+
+    const nestedA = { a: { x: 1 } };
+    const nestedB = { b: 2 };
+    const nestedC = { a: { y: 3 } };
+    expect(mergeDeep([nestedA, nestedB, nestedC])).toStrictEqual({ a: { x: 1, y: 3 }, b: 2 });
+    expect(nestedA).toStrictEqual({ a: { x: 1 } });
+    expect(nestedC).toStrictEqual({ a: { y: 3 } });
+  });
+
   it('overrides property value with null from later source', () => {
     expect(mergeDeep([{ a: 'foo' }, { a: null }])).toEqual({ a: null });
   });

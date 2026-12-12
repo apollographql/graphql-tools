@@ -108,70 +108,99 @@ export function mergeDeep<S extends any[]>(
   return mergeDeepWithOptions(sources, options);
 }
 
+function mergeArraySources(
+  arraySources: any[][],
+  expectedLength: number,
+  areArraysInTheSameLength: boolean,
+  options: NormalizedMergeDeepOptions,
+): any[] {
+  if (options.respectArrayLength && areArraysInTheSameLength) {
+    const result = new Array(expectedLength);
+    const sourceCount = arraySources.length;
+    for (let index = 0; index < expectedLength; index++) {
+      const items = new Array(sourceCount);
+      for (let j = 0; j < sourceCount; j++) {
+        items[j] = arraySources[j][index];
+      }
+      result[index] = mergeDeepWithOptions(items, options);
+    }
+    return result;
+  }
+  return arraySources.flat(1);
+}
+
 function mergeDeepWithOptions<S extends any[]>(
   sources: S,
   options: NormalizedMergeDeepOptions,
 ): UnboxIntersection<UnionToIntersection<BoxedTupleTypes<S>>> & any {
-  const { respectPrototype, respectArrayLength, respectSymbols } = options;
+  const { respectPrototype, respectSymbols } = options;
   const respectEnumerableSymbols = respectSymbols.enumerable;
   const respectNonEnumerableSymbols = respectSymbols.nonEnumerable;
 
-  if (sources.length === 0) {
+  const sourcesLength = sources.length;
+  if (sourcesLength === 0) {
     return;
   }
   // Single-source is an identity return (historical behavior). Symbol policy below only
   // applies when merging two or more sources; stripping here would require cloning.
-  if (sources.length === 1) {
+  if (sourcesLength === 1) {
     return sources[0];
   }
-  let expectedLength: number | undefined;
-  let allArrays = true;
-  const areArraysInTheSameLength = sources.every(source => {
-    if (Array.isArray(source)) {
-      if (expectedLength === undefined) {
-        expectedLength = source.length;
-        return true;
-      } else if (expectedLength === source.length) {
-        return true;
+  const firstSource = sources[0];
+  if (firstSource === undefined || Array.isArray(firstSource)) {
+    let allArrays = true;
+    let hasUndefined = firstSource === undefined;
+    let arrayCount = hasUndefined ? 0 : 1;
+    let firstArray: any[] | undefined = hasUndefined ? undefined : firstSource;
+    let expectedLength = hasUndefined ? -1 : firstSource.length;
+    let areArraysInTheSameLength = true;
+    for (let i = 1; i < sourcesLength; i++) {
+      const source = sources[i];
+      // `undefined` sources are skipped when merging, so they must not change the strategy
+      if (source === undefined) {
+        hasUndefined = true;
+        continue;
       }
-    } else {
-      allArrays = false;
+      if (!Array.isArray(source)) {
+        allArrays = false;
+        break;
+      }
+      if (arrayCount === 0) {
+        firstArray = source;
+        expectedLength = source.length;
+      } else if (expectedLength !== source.length) {
+        areArraysInTheSameLength = false;
+      }
+      arrayCount++;
     }
-    return false;
-  });
 
-  if (respectArrayLength && areArraysInTheSameLength) {
-    return new Array(expectedLength).fill(null).map((_, index) =>
-      mergeDeepWithOptions(
-        sources.map(source => source[index]),
-        options,
-      ),
-    );
-  }
-  if (allArrays) {
-    return sources.flat(1);
+    if (allArrays && arrayCount > 0) {
+      if (arrayCount === 1) {
+        return firstArray;
+      }
+      const arraySources = hasUndefined ? sources.filter(source => source !== undefined) : sources;
+      return mergeArraySources(arraySources, expectedLength, areArraysInTheSameLength, options);
+    }
   }
 
   let output: any;
-  let firstObjectSource: any;
-  if (respectPrototype) {
-    firstObjectSource = sources.find(source => isObject(source));
-    if (firstObjectSource) {
-      if (output == null) {
-        output = {};
-      }
-      Object.setPrototypeOf(output, Object.create(Object.getPrototypeOf(firstObjectSource)));
-    }
-  }
-  for (const source of sources) {
+  let outputIsObject = false;
+  for (let i = 0; i < sourcesLength; i++) {
+    const source = sources[i];
     if (source === undefined) {
       continue;
     }
     if (isObject(source)) {
-      if (output == null) {
+      // A later object replaces any non-object output (null, scalar, array, or function)
+      // instead of mutating it or writing onto a shared built-in prototype.
+      if (!outputIsObject) {
         output = {};
+        outputIsObject = true;
+        if (respectPrototype) {
+          Object.setPrototypeOf(output, Object.create(Object.getPrototypeOf(source)));
+        }
       }
-      if (firstObjectSource) {
+      if (respectPrototype) {
         const outputPrototype = Object.getPrototypeOf(output);
         const sourcePrototype = Object.getPrototypeOf(source);
         if (sourcePrototype) {
@@ -268,13 +297,32 @@ function mergeDeepWithOptions<S extends any[]>(
         }
       }
     } else if (Array.isArray(source)) {
-      if (!Array.isArray(output)) {
-        output = source;
-      } else {
-        output = mergeDeepWithOptions([output, source], options);
+      const runExpectedLength = source.length;
+      let runSameLength = true;
+      let run: any[][] | undefined;
+      while (i + 1 < sourcesLength) {
+        const next = sources[i + 1];
+        if (next === undefined) {
+          i++;
+          continue;
+        }
+        if (!Array.isArray(next)) {
+          break;
+        }
+        if (!run) {
+          run = [source];
+        }
+        run.push(next);
+        if (next.length !== runExpectedLength) {
+          runSameLength = false;
+        }
+        i++;
       }
+      output = run ? mergeArraySources(run, runExpectedLength, runSameLength, options) : source;
+      outputIsObject = false;
     } else {
       output = source;
+      outputIsObject = false;
     }
   }
   return output;
