@@ -8,20 +8,29 @@ import {
 import { handleMaybePromise, type MaybePromise } from '@whatwg-node/promise-helpers';
 import {
   execute,
-  ExecutionArgs,
+  ExecuteArgs,
   flattenIncrementalResults,
   isIncrementalResults,
   subscribe,
 } from './execute.js';
+import { asInternalExecutionPlan } from './plan.js';
 
 export function normalizedExecutor<TData = any, TVariables = any, TContext = any>(
-  args: ExecutionArgs<TData, TVariables, TContext>,
+  args: ExecuteArgs<TData, TVariables, TContext>,
 ): MaybePromise<MaybeAsyncIterable<ExecutionResult<TData>>> {
-  const operationAST = getOperationAST(args.document, args.operationName);
-  if (operationAST == null) {
-    throw new Error('Must provide an operation.');
+  // Plan already resolved the OperationDefinitionNode at compile time — use it
+  // for subscribe vs execute. Document-mode still needs getOperationAST.
+  let operationType: 'query' | 'mutation' | 'subscription';
+  if ('plan' in args && args.plan != null) {
+    operationType = asInternalExecutionPlan(args.plan).operation.operation;
+  } else {
+    const operationAST = getOperationAST(args.document, args.operationName);
+    if (operationAST == null) {
+      throw new Error('Must provide an operation.');
+    }
+    operationType = operationAST.operation;
   }
-  if (operationAST.operation === 'subscription') {
+  if (operationType === 'subscription') {
     return subscribe(args);
   }
   return handleMaybePromise(
